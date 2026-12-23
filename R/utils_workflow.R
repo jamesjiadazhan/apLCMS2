@@ -41,8 +41,25 @@ load_or_compute <- function(file.name, object.name, value) {
     if (file.name %in% dir()) return(load_object(file.name, object.name))
     holder <- new.env()
     assign(object.name, value, envir = holder)
-    save(list = object.name, envir = holder, file = file.name)
+    save_complete(object.name, file.name, envir = holder)
     get(object.name, envir = holder)
+}
+
+#' Save objects without ever leaving a half-written file
+#'
+#' Writes to a temporary file first and renames it when it is complete. A run that is interrupted
+#' while saving therefore never leaves a damaged file that a later run would try to read.
+#'
+#' @param object.names names of the objects to save.
+#' @param file.name the file to write.
+#' @param envir the environment that holds the objects.
+#' @keywords internal
+save_complete <- function(object.names, file.name, envir = parent.frame()) {
+    unfinished <- paste0(file.name, ".part", Sys.getpid())
+    on.exit(unlink(unfinished))
+    save(list = object.names, envir = envir, file = unfinished)
+    if (!file.rename(unfinished, file.name)) stop("could not write ", file.name, call. = FALSE)
+    invisible(file.name)
 }
 
 #' Read one object from an R data file
@@ -76,11 +93,11 @@ detect_features <- function(files, profile.files, feature.files, make.profile, m
         }
         this.prof <- try(make.profile(i), silent = TRUE)
         if (inherits(this.prof, "try-error")) return(set_aside(this.prof))
-        save(this.prof, file = profile.files[i])
+        save_complete("this.prof", profile.files[i])
 
         this.feature <- try(make.features(this.prof), silent = TRUE)
         if (inherits(this.feature, "try-error")) return(set_aside(this.feature))
-        save(this.feature, file = feature.files[i])
+        save_complete("this.feature", feature.files[i])
         ""
     }, n.nodes, progress = "files")
 
@@ -105,7 +122,7 @@ recover_files <- function(files, recover.files, aligned.ftrs, pk.times, features
     recover_one <- function(j) {
         this.recovered <- try(recover.weaker(filename = files[j], loc = j, aligned.ftrs = aligned.ftrs, pk.times = pk.times, this.f1 = features[[j]], this.f2 = f2[[j]], ...), silent = TRUE)
         if (inherits(this.recovered, "try-error")) return(as.character(this.recovered))
-        save(this.recovered, file = recover.files[j])
+        save_complete("this.recovered", recover.files[j])
         ""
     }
     recover_several <- function(to.do) {

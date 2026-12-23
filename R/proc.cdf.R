@@ -45,7 +45,7 @@ proc.cdf <- function(filename, min.pres = 0.5, min.run = 12, tol = 1e-5, baselin
         message(filename)
         # 6. Build grouped raw profile; optionally weight by intensity during mass density estimation
         raw.prof <- adaptive.bin(this, min.run = min.run, min.pres = min.pres, tol = tol, baseline.correct = baseline.correct, weighted = intensity.weighted)
-        save(raw.prof, file = this.name)
+        save_complete("raw.prof", this.name)
     }
 
     # 7. Combine EIC profile data into matrix form (mz, time, intensity, group)

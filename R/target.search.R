@@ -322,7 +322,7 @@ target.search <- function(folder, file.pattern=".cdf", known.table=NA, n.nodes=4
     recover.files <- cache_name(files, suf, "targeted.recover")
     run_parallel(which(!(recover.files %in% dir())), function(i) {
         this.recovered <- target.onefile(filename = files[i], loc = i, aligned.ftrs = aligned.ftrs, pk.times = pk.times, align.mz.tol = align.mz.tol, align.chr.tol = align.chr.tol, mz.range = recover.mz.range, chr.range = recover.chr.range, use.observed.range = use.observed.range, orig.tol = align.mz.tol, min.bw = min.bw, max.bw = max.bw, bandwidth = .5, recover.min.count = recover.min.count)
-        save(this.recovered, file = recover.files[i])
+        save_complete("this.recovered", recover.files[i])
         TRUE
     }, n.nodes, progress = "files")
 

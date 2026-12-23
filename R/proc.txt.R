@@ -46,7 +46,7 @@ proc.txt <- function(filename, min.pres = 0.5, min.run = 12, tol = NA, find.tol.
 
         # 5. Build EICs and save raw profile
         raw.prof <- adaptive.bin(this, min.run = min.run, min.pres = min.pres, tol = tol, baseline.correct = baseline.correct)
-        save(raw.prof, file = this.name)
+        save_complete("raw.prof", this.name)
     }
 
     # 6. Combine profile elements into matrix form

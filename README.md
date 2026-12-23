@@ -63,7 +63,7 @@ result <- cdf.to.ftr(
 write.table(result$final.ftrs, "/path/to/aplcms_tables/run3_pres0.8.txt", sep = "\t", row.names = FALSE)
 ```
 
-If a run is interrupted, start it again with the same settings: finished files are not processed again.
+If a run is interrupted, start it again with the same settings: finished files are not processed again, and a file that was being saved during the interruption is computed again.
 
 `cdf.to.ftr()` also writes two files to the folder: `cdf.to.ftr.settings.txt` with the settings, and `cdf.to.ftr.runlog_<date>.txt` with everything that was printed. If the last step fails for some files, `recover.weaker_failures.log` lists them with the errors.
 
@@ -118,6 +118,25 @@ All code is in `R/`, one file per function, with the same name as the function.
 | Machine learning | `learn.cdf.R`, `adaptive.bin.2.R`, `rm.ridge.R`, `eic.disect.R`, `eic.pred.R`, `eic.qual.R` |
 | Plots | `EIC.plot.R`, `EIC.plot.learn.R`, `plot.cdf.2d.R`, `plot.txt.2d.R`, `present.cdf.3d.R` |
 | Shared by the workflows | `utils_workflow.R`, `utils_parallel.R` |
+
+## Reproducing tables from older apLCMS versions
+
+The settings in the file name of an older table (`min.run`, `min.pres`, `min.exp` and the tolerances) may not be enough to reproduce it, because the settings of the weak peak recovery (step 6) are not part of the name. They were tested on a 2022 table made with apLCMS 6.3.3 from 279 mzXML files:
+
+| Argument | Used when left out | Reproduces the 2022 table |
+|---|---:|---:|
+| `recover.chr.range` | half of `align.chr.tol` (here 5 s) | **45** |
+| `recover.mz.range` | 1.5 times `align.mz.tol` (here 7.5e-6) | **1e-5** |
+| `recover.min.count` | 3 | **1** |
+
+With these three values, and the other settings as in the example above:
+
+- 96% of the 2022 features were found again within 1 ppm and 1 second, and 99% within 5 ppm and 10 seconds. The new table has 66,500 features, the 2022 table 62,462.
+- For the features found within 1 ppm and 1 second, 99.1% of all values were the same to six digits (277 files; the other two files did not match, not even in the peaks found before the recovery step, so their raw files may differ from those used in 2022).
+
+The three values were estimated from the data, not taken from a record of the 2022 run.
+
+When you change only `recover.min.count` or `baseline.correct.noise.percentile`, use a new folder: these two are not part of the names of the saved intermediate files, so old results would be used again.
 
 ## Performance compared with the original apLCMS
 

@@ -53,7 +53,7 @@ learn.cdf <- function(filename, tol = 2e-5, min.run = 4, min.pres = 0.3, baselin
         # 7. Group signals into EICs using adaptive binning
         raw.prof <- adaptive.bin.2(this, tol = tol, ridge.smoother.window = ridge.smoother.window, baseline.correct = baseline.correct)
         # 8. Save processed profile for reuse
-        save(raw.prof, file = this.name)
+        save_complete("raw.prof", this.name)
     }
 
     # 9. Ensure baseline threshold is numeric

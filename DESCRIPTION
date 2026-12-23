@@ -1,7 +1,7 @@
 Package: apLCMS2
 Type: Package
 Title: Adaptive Processing of LC-MS Metabolomics Data
-Version: 6.7.0
+Version: 6.7.1
 Date: 2026-12-23
 Authors@R: c(
     person("Jiada James", "Zhan", email = "jamesjiadazhan@gmail.com", role = c("aut", "cre")),
