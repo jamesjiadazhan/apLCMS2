@@ -15,9 +15,9 @@
 #'
 #' @return A matrix with four columns: m/z value, retention time, intensity, and group number.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @export proc.txt
 proc.txt <- function(filename, min.pres = 0.5, min.run = 12, tol = NA, find.tol.maxd = 1e-4, baseline.correct.noise.percentile = 0.25, baseline.correct = 0) {
     # 1. Prepare plotting space and cache file name
     par(mfrow = c(2, 2))

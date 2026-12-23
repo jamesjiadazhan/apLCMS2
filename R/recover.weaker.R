@@ -31,38 +31,15 @@
 #'   \item{mz.tol}{The m/z tolerance in the aligned object.}
 #'   \item{chr.tol}{The elution time tolerance in the aligned object.}
 #'
-#' @author Tianwei Yu <tyu8@sph.emory.edu>
+#' @author Tianwei Yu
 #'
- recover.weaker <- function(filename, loc, aligned.ftrs, pk.times, align.mz.tol, align.chr.tol, this.f1, this.f2, mz.range = NA, chr.range = NA, use.observed.range = TRUE, orig.tol = 1e-5, min.bw = NA, max.bw = NA, bandwidth = .5, recover.min.count = 3, intensity.weighted = FALSE) {
-    # 1. Helper: remove exact duplicate rows (same mz, time, area) to keep table unique
-    duplicate.row.remove <- function(new.table, cols = c(1, 2, 5), tol = 1e-10) {
-        # Sort once by the key columns
-        ord <- do.call(order, lapply(cols, function(j) new.table[, j]))
-        x <- new.table[ord, , drop = FALSE]
-    
-        n <- nrow(x)
-        if (n <= 1L) return(x)
-    
-        # Compare each row to the previous row on the key columns
-        # A row is a duplicate if ALL key-column diffs are <= tol
-        diffs <- lapply(cols, function(j) {
-            dj <- abs(diff(x[, j])) <= tol
-            dj[is.na(dj)] <- FALSE             # treat NA comparisons as non-duplicates
-            c(FALSE, dj)                       # align with rows (first row has no previous)
-        })
-        dup <- Reduce("&", diffs)              # duplicate only if all keys match within tol
-    
-        x[!dup, , drop = FALSE]
-    }
-
-  
-    # 2. Load dependencies and determine default search windows if not provided
-    library(splines)
-    library(mzR)
+#' @export recover.weaker
+recover.weaker <- function(filename, loc, aligned.ftrs, pk.times, align.mz.tol, align.chr.tol, this.f1, this.f2, mz.range = NA, chr.range = NA, use.observed.range = TRUE, orig.tol = 1e-5, min.bw = NA, max.bw = NA, bandwidth = .5, recover.min.count = 3, intensity.weighted = FALSE) {
+    # 1. Default search windows
     if (is.na(mz.range)) mz.range <- 1.5 * align.mz.tol
     if (is.na(chr.range)) chr.range <- align.chr.tol / 2
 
-    # 3. Load raw LC/MS data and remove any NA entries to avoid downstream errors
+    # 2. Load raw LC/MS data and remove any NA entries to avoid downstream errors
     this.raw <- load.lcms(filename)
     na.sel <- c(which(is.na(this.raw$masses)), which(is.na(this.raw$labels)), which(is.na(this.raw$intensi)))
 
@@ -79,12 +56,7 @@
     times <- this.raw$times
     rm(this.raw)
 
-    # 4. Sort by m/z and compute mass slice breakpoints for quick local searches
-    masses <- c(masses, -100000)
-    mass.breaks <- which(masses[1:(length(masses) - 1)] > masses[2:length(masses)])
-    mass.breaks <- c(0, mass.breaks)
-    masses <- masses[1:(length(masses) - 1)]
-
+    # 4. Sort by m/z
     curr.order <- order(masses)
     intensi <- intensi[curr.order]
     labels <- labels[curr.order]
@@ -118,16 +90,18 @@
 
     # 8. Optionally shrink time window to observed cross-sample spread (requires >=5 non-missing RTs)
     if (use.observed.range) {
-        observed.chr.range <- (apply(pk.times[, 5:ncol(pk.times)], 1, max) - apply(pk.times[, 5:ncol(pk.times)], 1, min)) / 2
-        num.present <- apply(!is.na(pk.times[, 5:ncol(pk.times)]), 1, sum)
-        custom.chr.tol[which(num.present >= 5 & custom.chr.tol > observed.chr.range)] <- observed.chr.range[which(num.present >= 5 & custom.chr.tol > observed.chr.range)]
+        all.pk.times <- pk.times[, 5:ncol(pk.times)]
+        num.present <- rowSums(!is.na(all.pk.times))
+        # the range is only defined for features found in every spectrum (NA otherwise)
+        complete <- which(num.present == ncol(all.pk.times))
+        observed.chr.range <- rep(NA_real_, nrow(pk.times))
+        observed.chr.range[complete] <- (apply(all.pk.times[complete, , drop = FALSE], 1, max) - apply(all.pk.times[complete, , drop = FALSE], 1, min)) / 2
+        to.shrink <- which(num.present >= 5 & custom.chr.tol > observed.chr.range)
+        custom.chr.tol[to.shrink] <- observed.chr.range[to.shrink]
     }
     # 9. Build mapping between original and adjusted times using unique one-to-one time pairs
     orig.time <- round(this.f1[, 2], 5)
     adjusted.time <- round(this.f2[, 2], 5)
-    message("first check")
-    print(length(which(is.na(orig.time))))
-    print(length(which(is.na(adjusted.time))))
     ttt.0 <- table(orig.time)
     ttt <- table(adjusted.time)
     to.use <- which(adjusted.time %in% as.numeric(names(ttt)[ttt == 1]) & orig.time %in% as.numeric(names(ttt.0)[ttt.0 == 1]))
@@ -138,9 +112,6 @@
 
     orig.time <- orig.time[to.use]
     adjusted.time <- adjusted.time[to.use]
-    message("second check")
-    print(length(which(is.na(orig.time))))
-    print(length(which(is.na(adjusted.time))))
     if (length(adjusted.time) >= 4) {
         sp <- interpSpline(orig.time ~ adjusted.time, na.action = na.omit)
         target.time[sel.non.na] <- predict(sp, aligned.ftrs[sel.non.na, 2])$y
@@ -155,14 +126,33 @@
     breaks <- c(0, unique(round(approx(masses, 1:l, xout = all.mass.vlys, rule = 2, ties = 'ordered')$y))[-1])
     this.mz <- rep(NA, length(this.ftrs))
 
+    # Mass at every break, in increasing order: mass.at.break[k] belongs to breaks[k + 1]
+    mass.at.break <- masses[breaks]
+    n.breaks <- length(mass.at.break)
+    ftr.mz <- as.vector(aligned.ftrs[, 1])
+    first.above <- findInterval(ftr.mz, mass.at.break) + 1 # first break with a larger mass
+    last.below <- findInterval(ftr.mz, mass.at.break, left.open = TRUE) # last break with a smaller mass
+
+    # Recovered peaks are collected in lists and appended to this.f1 and this.f2 after the loop.
+    # f1.time and f2.time hold the retention times of all peaks known so far.
+    n.f1 <- nrow(this.f1)
+    n.known <- n.f1
+    f1.time <- c(this.f1[, 2], rep(NA_real_, length(this.ftrs)))
+    f2.time <- c(this.f2[, 2], rep(NA_real_, length(this.ftrs)))
+    new.f1 <- new.f2 <- new("list")
+
     # 11. For each feature missing in this file, search in the local m/z slice and recover its best matching RT/area
     for (i in 1:length(this.ftrs)) {
-        if (!is.na(this.ftrs[i]) & this.ftrs[i] == 0 & aligned.ftrs[i, 1] < masses[breaks[length(breaks)]]) {
-            if (aligned.ftrs[i, 1] <= masses[breaks[2]]) {
+        if (!is.na(this.ftrs[i]) & this.ftrs[i] == 0 & ftr.mz[i] < mass.at.break[n.breaks]) {
+            if (ftr.mz[i] <= mass.at.break[1]) {
                 this.found <- c(1, 2)
             } else {
-                this.found <- c(which(abs(masses[breaks] - aligned.ftrs[i, 1]) < custom.mz.tol[i]), min(which(masses[breaks] > aligned.ftrs[i, 1])), max(which(masses[breaks] < aligned.ftrs[i, 1]))) + 1
-                this.found <- c(min(this.found), max(this.found))
+                # widen from the two neighboring breaks to all breaks within the m/z tolerance
+                this.low <- last.below[i]
+                while (this.low > 1 && abs(mass.at.break[this.low - 1] - ftr.mz[i]) < custom.mz.tol[i]) this.low <- this.low - 1
+                this.high <- first.above[i]
+                while (this.high < n.breaks && abs(mass.at.break[this.high + 1] - ftr.mz[i]) < custom.mz.tol[i]) this.high <- this.high + 1
+                this.found <- c(this.low, this.high) + 1
             }
 
             if (length(this.found) > 1) {
@@ -312,11 +302,14 @@
                             }
                         }
                         # 15. Record recovered entries into per-file feature table placeholders
-                        this.pos.diff <- abs(this.f1[, 2] - this.rec[this.sel, 2])
-                        this.pos.diff <- which(this.pos.diff == min(this.pos.diff))[1]
-                        this.f1 <- rbind(this.f1, c(this.rec[this.sel, 1], this.rec[this.sel, 2], NA, NA, this.rec[this.sel, 3]))
-                        this.time.adjust <- (-this.f1[this.pos.diff, 2] + this.f2[this.pos.diff, 2])
-                        this.f2 <- rbind(this.f2, c(this.rec[this.sel, 1], this.rec[this.sel, 2] + this.time.adjust, NA, NA, this.rec[this.sel, 3], loc, NA))
+                        this.pos.diff <- abs(f1.time[1:n.known] - this.rec[this.sel, 2])
+                        this.pos.diff <- if (anyNA(this.pos.diff)) NA else which.min(this.pos.diff)
+                        this.time.adjust <- (-f1.time[this.pos.diff] + f2.time[this.pos.diff])
+                        n.known <- n.known + 1
+                        f1.time[n.known] <- this.rec[this.sel, 2]
+                        f2.time[n.known] <- this.rec[this.sel, 2] + this.time.adjust
+                        new.f1[[n.known - n.f1]] <- c(this.rec[this.sel, 1], this.rec[this.sel, 2], NA, NA, this.rec[this.sel, 3])
+                        new.f2[[n.known - n.f1]] <- c(this.rec[this.sel, 1], this.rec[this.sel, 2] + this.time.adjust, NA, NA, this.rec[this.sel, 3], loc, NA)
                         this.ftrs[i] <- this.rec[this.sel, 3]
                         this.times[i] <- this.rec[this.sel, 2] + this.time.adjust
                         this.mz[i] <- this.rec[this.sel, 1]
@@ -325,18 +318,19 @@
             }
         }
     }
+    if (n.known > n.f1) {
+        this.f1 <- rbind(this.f1, do.call(rbind, new.f1))
+        this.f2 <- rbind(this.f2, do.call(rbind, new.f2))
+    }
+
     # 16. Clean up and return recovered feature list for this file
-    message("third check")
-    print(length(which(is.na(this.f1[, 2]))))
-    print(length(which(is.na(this.f2[, 2]))))
     to.return <- new("list")
     to.return$this.mz <- this.mz
     to.return$this.ftrs <- this.ftrs
     to.return$this.times <- this.times
-    to.return$this.f1 <- duplicate.row.remove(this.f1)
-    # this is a new debug code. When the study is huge, LC-MS HILIC positive mode may generate NA retention time data during the gap filling and cause the entire gap filling pipeline to fail. Here, when retention time NA is detected, it is removed. 
+    to.return$this.f1 <- remove_duplicate_peaks(this.f1)
     this.f2 = this.f2[!is.na(this.f2[, 2]), ]
-    to.return$this.f2 <- duplicate.row.remove(this.f2)
+    to.return$this.f2 <- remove_duplicate_peaks(this.f2)
 
     return(to.return)
 }

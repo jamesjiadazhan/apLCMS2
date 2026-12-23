@@ -12,9 +12,9 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @export plot.cdf.2d
 plot.cdf.2d <- function(rawname, f, mzlim, timelim, lwd = 1) {
     # 1. Load raw LC/MS data from CDF file
     this.raw <- load.lcms(rawname)

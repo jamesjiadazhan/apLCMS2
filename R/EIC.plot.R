@@ -17,20 +17,19 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @export EIC.plot
 EIC.plot <- function(aligned, rows = NA, colors = NA, transform = "none", subset = NA, min.run, min.pres, max.spline.time.points = 1000) {
     # 1. Validate transformation option
     if (!(transform %in% c("none", "log", "sqrt", "cuberoot"))) {
         # 2. Warn user for invalid choice
         message("Invalid transformation. It has to be from: none, log, sqrt, and cuberoot")
-        break;
+        return(invisible(NULL))
     }
     # 3. Proceed only if rows specified
     if (!is.na(rows[1])) {
         # 4. Use spline functions for time adjustment
-        library(splines)
         # 5. Number of experiments/profiles
         num.exp <- nrow(summary(aligned$features))
         # 6. Default to all profiles if subset not given
@@ -46,7 +45,7 @@ EIC.plot <- function(aligned, rows = NA, colors = NA, transform = "none", subset
         adj.times <- new("list")
         for (i in subset) {
             # 11. Load raw profile for current experiment
-            load(rawprof.names[i])
+            raw.prof <- load_object(rawprof.names[i], "raw.prof")
             # 12. Retrieve and sort unique time points
             times <- unique(raw.prof$labels)
             times <- times[order(times)]
@@ -99,7 +98,7 @@ EIC.plot <- function(aligned, rows = NA, colors = NA, transform = "none", subset
                 # 29. Only proceed if feature detected in profile
                 if (this.intensi[i] != 0) {
                     # 30. Load raw profile
-                    load(rawprof.names[i])
+                    raw.prof <- load_object(rawprof.names[i], "raw.prof")
                     times <- unique(raw.prof$labels)
                     times <- times[order(times)]
 

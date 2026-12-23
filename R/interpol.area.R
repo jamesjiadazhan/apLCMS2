@@ -11,10 +11,9 @@
 #'
 #' @return The area is returned.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
-# x is retention time, all.w is weight of each all.x, y is observed intensities
+#' @keywords internal
 interpol.area <- function(x, y, all.x, all.w) {
     # 1. Determine range of observed retention times
     r <- range(x)

@@ -11,9 +11,9 @@
 #'
 #' @references Bioinformatics. 30(20): 2941-2948.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 eic.disect <- function(raw.prof, smoother.window = c(1, 5, 10)) {
     # 1. Combine mass, time, intensity, and group into matrix
     newprof <- cbind(raw.prof$masses, raw.prof$labels, raw.prof$intensi, raw.prof$grps)

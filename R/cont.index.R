@@ -16,9 +16,9 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 cont.index <- function(newprof, min.pres = 0.6, min.run = 5) {
     # 1. Internal helper to collapse rows sharing identical times
     collapse <- function(a) {
@@ -55,7 +55,7 @@ cont.index <- function(newprof, min.pres = 0.6, min.run = 5) {
     time.points <- length(times)
 
     # 15. Replace times with index numbers
-    for (i in 1:length(times)) labels[which(newprof[, 2] == times[i])] <- i
+    labels <- match(labels, times)
     # 16. Update profile with indexed times
     newprof[, 2] <- labels
 

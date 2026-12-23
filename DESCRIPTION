@@ -1,14 +1,25 @@
-Package: apLCMS
-Title: Adaptive processing of LC-MS data
-Version: 6.6.9
-Date: 2021-11-1
-Author: Tianwei Yu <tianwei.Yu@emory.edu>
-Maintainer: Tianwei Yu <tianwei.Yu@emory.edu>
-Description: Adaptive processing of LC/MS metabolomics data.
-Depends: R (>= 2.10), MASS, rgl, mzR, splines, doParallel, foreach,
-        iterators, snow, gbm, e1071, randomForest, ROCR, ROCS, Rcpp
-biocViews: Technology, MassSpectrometry
-License: GPL(>=2)
-LazyLoad: yes
-NeedsCompilation: no
-Packaged: 2020-05-05 00:31:58 UTC; tyu8
+Package: apLCMS2
+Type: Package
+Title: Adaptive Processing of LC-MS Metabolomics Data
+Version: 6.7.0
+Date: 2026-12-23
+Authors@R: c(
+    person("Jiada James", "Zhan", email = "jamesjiadazhan@gmail.com", role = c("aut", "cre")),
+    person("Tianwei", "Yu", role = "aut", comment = "original apLCMS package"))
+Description: Converts raw LC-MS files into a feature table. Signals are grouped
+    by m/z with tolerances that are found from the data, noise is removed with a
+    run filter, and peaks are fitted with bi-Gaussian models. Peaks are aligned
+    across files after retention time correction, and weak signals are recovered
+    from the raw data. This is a faster version of the apLCMS package with fewer
+    dependencies and the same results.
+License: GPL (>= 2)
+URL: https://github.com/jamesjiadazhan/apLCMS2
+BugReports: https://github.com/jamesjiadazhan/apLCMS2/issues
+Depends: R (>= 4.0)
+Imports: graphics, grDevices, methods, mzR, parallel, splines, stats, utils
+Suggests: e1071, gbm, randomForest, rgl, ROCR, ROCS
+biocViews: Metabolomics, MassSpectrometry
+Encoding: UTF-8
+LazyData: true
+RoxygenNote: 7.3.2
+LazyDataCompression: xz

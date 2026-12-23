@@ -14,9 +14,9 @@
 #'
 #' @references Bioinformatics. 30(20): 2941-2948.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 eic.qual <- function(eic.rec, known.mz, mass.matched = NA, match.tol.ppm = 5, do.plot = FALSE, pos.confidence = 0.99, neg.confidence = 0.99) {
     # 1. Determine if match indicators need to be computed
     if (is.na(mass.matched[1])) {
@@ -41,14 +41,14 @@ eic.qual <- function(eic.rec, known.mz, mass.matched = NA, match.tol.ppm = 5, do
         # 9. Extract current feature values
         x <- eic.rec[, i]
         # 10. Compute ROC under perfect confidence
-        r <- rocs.x(x[y == 0], x[y == 1], rep(1, sum(y == 0)), rep(1, sum(y == 1)), n.perm = 1, FDR.cut = 1, do.plot = FALSE)
+        r <- ROCS::rocs.x(x[y == 0], x[y == 1], rep(1, sum(y == 0)), rep(1, sum(y == 1)), n.perm = 1, FDR.cut = 1, do.plot = FALSE)
         # 11. Store deterministic ROC results
         rec.def[[i - 2]] <- r
         # 12. Save VUS and AUC without uncertainty
         vus.fcauc[i - 2, 1:2] <- unlist(r[1:2])
 
         # 13. Recompute ROC with uncertainty weights
-        r <- rocs.x(x[y == 0], x[y == 1], rep(0.99, sum(y == 0)), rep(0.99, sum(y == 1)), n.perm = 1, FDR.cut = 1, do.plot = FALSE)
+        r <- ROCS::rocs.x(x[y == 0], x[y == 1], rep(0.99, sum(y == 0)), rep(0.99, sum(y == 1)), n.perm = 1, FDR.cut = 1, do.plot = FALSE)
         # 14. Store uncertainty-adjusted ROC
         rec.unc[[i - 2]] <- r
         # 15. Save VUS and AUC with uncertainty

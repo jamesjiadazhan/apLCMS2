@@ -15,10 +15,9 @@
 #'
 #' @return A matrix with four columns: m/z value, retention time, intensity, and group number.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
-# 1. Main function for pre-processing a single CDF profile: binning into EICs, run filter, baseline thresholding, and QC plots
+#' @export proc.cdf
 proc.cdf <- function(filename, min.pres = 0.5, min.run = 12, tol = 1e-5, baseline.correct = 0, baseline.correct.noise.percentile = 0, do.plot = TRUE, intensity.weighted = FALSE) {
     # 2. Set up plotting window if requested to show progression and QC histograms
     if (do.plot) par(mfrow = c(2, 2))

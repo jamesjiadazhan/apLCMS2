@@ -4,7 +4,7 @@
 #'
 #' @param folder The folder where all CDF files to be processed are located. For example "C:/CDF/this_experiment"
 #' @param file.pattern The pattern in the names of the files to be processed. The default is ".cdf". Other formats supported by mzR package can also be used, e.g. "mzML" etc.
-#' @param n.nodes The number of CPU cores to be used through doSNOW.
+#' @param n.nodes The number of raw files that are processed at the same time. Each one uses a processor core and memory.
 #' @param min.exp If a feature is to be included in the final feature table, it must be present in at least this number of spectra.
 #' @param min.pres This is a parameter of thr run filter, to be passed to the function proc.cdf(). Please see the help for proc.cdf() for details.
 #' @param min.run This is a parameter of thr run filter, to be passed to the function proc.cdf(). Please see the help for proc.cdf() for details.
@@ -17,7 +17,7 @@
 #' @param min.bw The minimum bandwidth in the smoother in prof.to.features(). Please see the help file for prof.to.features() for details.
 #' @param max.bw The maximum bandwidth in the smoother in prof.to.features(). Please see the help file for prof.to.features() for details.
 #' @param sd.cut A parameter for the prof.to.features() function. A vector of two. Features with standard deviation outside the range defined by the two numbers are eliminated.
-#' @param sigma.ratio.lim A parameter for the prof.to.features() function. A vector of two. It enforces the belief of the range of the ratio between the left-standard deviation and the righ-standard deviation of the bi-Gaussian fuction used to fit the data.
+#' @param sigma.ratio.lim A parameter for the prof.to.features() function. A vector of two. It enforces the belief of the range of the ratio between the left-standard deviation and the righ-standard deviation of the bi-Gaussian fuction used to fit the data. Note: as in the original apLCMS, this function does not hand the value to prof.to.features(), whose default c(0.1, 10) always applies.
 #' @param component.eliminate In fitting mixture of bi-Gaussian (or Gaussian) model of an EIC, when a component accounts for a proportion of intensities less than this value, the component will be ignored.
 #' @param moment.power The power parameter for data transformation when fitting the bi-Gaussian or Gaussian mixture model in an EIC.
 #' @param subs If not all the CDF files in the folder are to be processed, the user can define a subset using this parameter. For example, subs=15:30, or subs=c(2,4,6,8)
@@ -45,444 +45,95 @@
 #'   \item{align.mz.tol}{The m/z tolerance level in the alignment across spectra, either input from the user or automatically selected when the user input is NA.}
 #'   \item{align.chr.tol}{The retention time tolerance level in the alignment across spectra, either input from the user or automatically selected when the user input is NA.}
 #'
-#' @author Tianwei Yu <tyu8@sph.emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso proc.cdf, prof.to.feature, adjust.time, feature.align, recover.weaker
 #'
-#' @keywords models
-# 1. Top-level pipeline: per-file preprocessing -> feature extraction -> (optional) time correction -> feature alignment -> recovery -> return tables
+#' @export cdf.to.ftr
 cdf.to.ftr <- function(folder, file.pattern = ".mzXML", n.nodes = 4, min.exp = 2, min.pres = 0.5, min.run = 12, mz.tol = 1e-5, baseline.correct.noise.percentile = 0.05, shape.model = "bi-Gaussian", BIC.factor = 2, baseline.correct = 0, peak.estim.method = "moment", min.bw = NA, max.bw = NA, sd.cut = c(0.01, 500), sigma.ratio.lim = c(0.01, 100), component.eliminate = 0.01, moment.power = 1, subs = NULL, align.mz.tol = NA, align.chr.tol = NA, max.align.mz.diff = 0.01, pre.process = FALSE, recover.mz.range = NA, recover.chr.range = NA, use.observed.range = TRUE, recover.min.count = 3, intensity.weighted = FALSE) {
-
-    # Install pbapply if not already installed
-    if (!requireNamespace("pbapply", quietly = TRUE)) {
-      install.packages("pbapply")
-    }
-    library(pbapply)
-    
-    # 2. Load dependencies; set working folder; enumerate candidate files and (optionally) subset
-    library(mzR)
-    library(doParallel)
+    # 1. Find the raw files. Results are saved in the same folder, so that an interrupted run continues.
+    # The settings and everything that is printed are saved there too.
+    settings <- as.list(environment())
     setwd(folder)
-
-    # save the current function setting
-    settings_list <- as.list(environment())
-    settings_list <- as.data.frame(settings_list)
-    write.table(settings_list, file = file.path(folder, "cdf.to.ftr.settings.txt"), row.names = FALSE)
-
-    # prepare for the log file that may be used for debugging
-    logfile <- file.path(folder, paste0("cdf.to.ftr.runlog_", format(Sys.time(), "%Y%m%d-%H%M%S"), ".txt"))
-    
-    # open ONE connection and use it for both stdout and messages
-    log_con <- file(logfile, open = "wt")  # or "at" if you truly want to append across runs
-    sink(log_con, split = TRUE)            # stdout
-    sink(log_con, type = "message")        # messages/warnings/errors
-    
-    # ensure sinks and connection are restored/closed on exit
+    save_settings(settings, "cdf.to.ftr.settings.txt")
+    log.file <- file(paste0("cdf.to.ftr.runlog_", format(Sys.time(), "%Y%m%d-%H%M%S"), ".txt"), open = "wt")
+    n.sinks <- sink.number()
+    sink(log.file, split = TRUE)
+    sink(log.file, type = "message")
     on.exit({
-      if (sink.number(type = "message") > 0) sink(type = "message")
-      while (sink.number() > 0) sink()
-      try(close(log_con), silent = TRUE)
-    }, add = TRUE)
+        sink(type = "message")
+        while (sink.number() > n.sinks) sink()
+        close(log.file)
+    })
+    files <- list_raw_files(file.pattern, subs)
+    dir.create("error_files", showWarnings = FALSE)
 
-    
-    files <- dir(pattern = file.pattern, ignore.case = TRUE)
-    files <- files[order(files)]
-    if (!is.null(subs)) {
-        if (!is.na(subs[1])) files <- files[subs]
-    }
-
-    ###############################################################################################
-    # 3. Prepare per-file work identifiers and suffixes for caching; create error bin for problem files
-    dir.create("error_files")
-    message("***************************** Feature detection and chromatogram building for each sample *****************************")
+    # 2. The names of the saved files contain the settings, so different settings never share results
     suf.prof <- paste(min.pres, min.run, mz.tol, baseline.correct, sep = "_")
     suf <- paste(suf.prof, shape.model, sd.cut[1], sd.cut[2], component.eliminate, moment.power, sep = "_")
     if (shape.model == "bi-Gaussian") suf <- paste(suf, sigma.ratio.lim[1], sigma.ratio.lim[2], sep = "_")
 
-    to.do <- paste(matrix(unlist(strsplit(tolower(files), "\\.")), nrow = 2)[1, ], suf, min.bw, max.bw, ".feature", sep = "_")
-    to.do <- which(!(to.do %in% dir()))
-    message(c("number of files to process: ", length(to.do)))
-
-    # 4. Parallel block (per-file granularity)
-    if (length(to.do) > 0) {
-        message(c("number of CPU cores used: ", n.nodes))
-
-        # Create cluster
-        cl <- parallel::makeCluster(n.nodes)
-        on.exit(try(parallel::stopCluster(cl), silent = TRUE), add = TRUE)
-
-        # Load needed package(s) on workers
-        parallel::clusterEvalQ(cl, {
-            library(apLCMS)
-            NULL
+    # 3. Detect the peaks of each file that has no saved peak table yet
+    message("***************************** profile data --> feature lists *****************************")
+    feature.files <- cache_name(files, suf, min.bw, max.bw, ".feature")
+    profile.files <- cache_name(files, suf.prof, ".profile")
+    to.do <- which(!(feature.files %in% dir()))
+    detect_features(files[to.do], profile.files[to.do], feature.files[to.do], n.nodes = n.nodes,
+        make.profile = function(i) {
+            proc.cdf(files[to.do[i]], min.pres = min.pres, min.run = min.run, tol = mz.tol, baseline.correct = baseline.correct, baseline.correct.noise.percentile = baseline.correct.noise.percentile, do.plot = FALSE, intensity.weighted = intensity.weighted)
+        },
+        make.features = function(this.prof) {
+            # sigma.ratio.lim is not handed over, as in the original package: its default c(0.1, 10) applies
+            prof.to.features(this.prof, min.bw = min.bw, max.bw = max.bw, sd.cut = sd.cut, shape.model = shape.model, estim.method = peak.estim.method, do.plot = FALSE, component.eliminate = component.eliminate, power = moment.power, BIC.factor = BIC.factor)
         })
 
-        # Export scalar / small objects (large objects referenced by value already in parent env)
-        parallel::clusterExport(
-            cl,
-            varlist = c("files", "suf", "suf.prof", "min.pres", "min.run", "mz.tol",
-                        "baseline.correct", "baseline.correct.noise.percentile",
-                        "intensity.weighted", "min.bw", "max.bw", "sd.cut",
-                        "shape.model", "peak.estim.method", "component.eliminate",
-                        "moment.power", "BIC.factor", "logfile"),
-            envir = environment()
-        )
+    # 4. Load the peak tables. Files that could not be processed were moved away and are left out.
+    kept <- files %in% dir()
+    files <- files[kept]
+    features <- lapply(feature.files[kept], load_object, "this.feature")
+    if (pre.process) return(invisible(NULL))
 
-        # Worker function (one file index j)
-        feature_detection_single <- function(j) {
-            feature.name <- paste(strsplit(tolower(files[j]), "\\.")[[1]][1],
-                                  suf, min.bw, max.bw, ".feature", sep = "_")
-            this.feature <- NA
-            profile.name <- paste(strsplit(tolower(files[j]), "\\.")[[1]][1],
-                                  suf.prof, ".profile", sep = "_")
+    # 5. Correct the retention times across files
+    message("****************************** time correction ***************************************")
+    suf <- paste(suf, align.mz.tol, align.chr.tol, subs[1], subs[length(subs)], sep = "_")
+    f2 <- load_or_compute(paste("time_correct_done_", suf, ".bin", sep = ""), "f2",
+        adjust.time(features, mz.tol = align.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes))
 
-            # 6. Build raw profile
-            processable <- "goodgood"
-            processable <- try(
-                this.prof <- proc.cdf(
-                    files[j],
-                    min.pres = min.pres,
-                    min.run  = min.run,
-                    tol      = mz.tol,
-                    baseline.correct = baseline.correct,
-                    baseline.correct.noise.percentile = baseline.correct.noise.percentile,
-                    do.plot = FALSE,
-                    intensity.weighted = intensity.weighted
-                )
-            )
+    # 6. Align the peaks of all files into one feature table
+    message("****************************  aligning features **************************************")
+    suf <- paste(suf, min.exp, sep = "_")
+    aligned <- load_or_compute(paste("aligned_done_", suf, ".bin", sep = ""), "aligned",
+        feature.align(f2, min.exp = min.exp, mz.tol = align.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes))
 
-            if (substr(processable, 1, 5) == "Error") {
-                file.copy(from = files[j], to = "error_files")
-                file.remove(files[j])
-            } else {
-                save(this.prof, file = profile.name)
-            }
+    # 7. Search the raw data of each file for features that were missed in that file
+    message("**************************** recovering weaker signals *******************************")
+    suf <- paste(suf, recover.mz.range, recover.chr.range, use.observed.range, sep = "_")
+    recover.files <- cache_name(files, suf, ".recover")
+    recovered <- recover_files(files, recover.files, aligned$aligned.ftrs, aligned$pk.times, features, f2, n.nodes,
+        align.mz.tol = aligned$mz.tol, align.chr.tol = aligned$chr.tol, mz.range = recover.mz.range, chr.range = recover.chr.range, use.observed.range = use.observed.range, orig.tol = mz.tol, min.bw = min.bw, max.bw = max.bw, bandwidth = .5, recover.min.count = recover.min.count)
 
-            # 7. Feature extraction if profile succeeded
-            if (substr(processable, 1, 5) != "Error") {
-                processable.2 <- "goodgood"
-                processable.2 <- try(
-                    this.feature <- prof.to.features(
-                        this.prof,
-                        min.bw = min.bw,
-                        max.bw = max.bw,
-                        sd.cut = sd.cut,
-                        shape.model = shape.model,
-                        estim.method = peak.estim.method,
-                        do.plot = FALSE,
-                        component.eliminate = component.eliminate,
-                        power = moment.power,
-                        BIC.factor = BIC.factor
-                    )
-                )
-
-                if (substr(processable.2, 1, 5) == "Error") {
-                    file.copy(from = files[j], to = "error_files")
-                    file.remove(files[j])
-                    this.feature <- NA
-                } else {
-                    save(this.feature, file = feature.name)
-                }
-            }
-
-            # (No cat() here: logging is done after progress bar update in master)
-            list(feature = feature.name, ok = TRUE)
-        }
-
-        # run with live progress
-        res <- pblapply(to.do, feature_detection_single, cl = cl)
-        
-        # log once per returned item (this prints as soon as each chunk is processed)
-        for (ret in res) {
-          cat("Completed:", ret$feature, "\n", file = logfile, append = TRUE)
-        }
-
-        gc()
+    # 8. Put the recovered intensities and retention times into the feature table
+    final.ftrs <- aligned$aligned.ftrs
+    final.times <- aligned$pk.times
+    for (i in seq_along(files)) {
+        final.ftrs[, i + 4] <- recovered[[i]]$this.ftrs
+        final.times[, i + 4] <- recovered[[i]]$this.times
     }
-    ###############################################################################################
 
-    ###############################################################################################
-    # 8. Restrict to files with available outputs; load all feature tables into a list
-    message("Loading the extracted feature tables from each sample into a list")
-    all.files <- dir()
-    sel <- which(files %in% all.files)
-    files <- files[sel]
+    # 9. Return the tables before and after the recovery
+    column.names <- c("mz", "time", "mz.min", "mz.max", files)
+    colnames(aligned$aligned.ftrs) <- colnames(aligned$pk.times) <- column.names
+    colnames(final.ftrs) <- colnames(final.times) <- column.names
 
-    features <- new("list")
-    for (i in 1:length(files)) {
-        feature.name <- paste(strsplit(tolower(files[i]), "\\.")[[1]][1], suf, min.bw, max.bw, ".feature", sep = "_")
-        cat(feature.name, "\n")
-        load(feature.name)
-        features[[i]] <- this.feature
-    }
-    # clear memory
-    gc()
-    ###############################################################################################
-
-    if (!pre.process) {
-        ###############################################################################################
-        message("****************************** time correction ***************************************")
-        # 9. Time correction across profiles using adjust.time(); cache the adjusted feature lists
-        suf <- paste(suf, align.mz.tol, align.chr.tol, subs[1], subs[length(subs)], sep = "_")
-        time.correction.name <- paste("time_correct_done_", suf, ".bin", sep = "")
-
-        all.files <- dir()
-        is.done <- all.files[which(all.files == time.correction.name)]
-
-        if (length(is.done) == 0) {
-            cl <- parallel::makeCluster(n.nodes)
-            registerDoParallel(cl)
-            clusterEvalQ(cl, library(apLCMS))
-
-            message(c("***** correcting time, CPU time (seconds) ", as.vector(system.time(f2 <- adjust.time(features, mz.tol = align.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff)))[1]))
-            save(f2, file = time.correction.name)
-            parallel::stopCluster(cl)
-        } else {
-            load(time.correction.name)
-            message("Previously done time corrected feature table is loaded")
-        }
-
-        # clear memory
-        gc()
-        ###############################################################################################
-
-        ###############################################################################################
-        message("****************************  aligning features **************************************")
-        # 10. Align features across profiles with feature.align(); cache alignment
-        suf <- paste(suf, min.exp, sep = "_")
-        feature.alignment.name <- paste("aligned_done_", suf, ".bin", sep = "")
-        all.files <- dir()
-        is.done <- all.files[which(all.files == feature.alignment.name)]
-        if (length(is.done) == 0) {
-
-            message(c("***** aligning features, CPU time (seconds): ", as.vector(system.time(aligned <- feature.align(f2, min.exp = min.exp, mz.tol = align.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes)))[1]))
-            save(aligned, file = feature.alignment.name)
-
-        } else {
-            load(feature.alignment.name)
-            message("Previously done aligned feature table is loaded")
-        }
-
-        # clear memory
-        gc()
-        ###############################################################################################
-
-
-        ###############################################################################################
-        ### --- Begin enhanced weak-signal recovery block (slice-only shipping, error-handled) ---
-        message("**************************** recovering weaker signals *******************************")
-        suf <- paste(suf, recover.mz.range, recover.chr.range, use.observed.range, sep = "_")
-        
-        # Build expected recovery output names
-        worklist <- paste(
-            matrix(unlist(strsplit(tolower(files), "\\.")), nrow = 2)[1, ],
-            suf, ".recover", sep = "_"
-        )
-        to.do <- which(!(worklist %in% dir()))
-        message("number of files to process: ", length(to.do))
-        
-        if (length(to.do) > 0) {
-            message("number of CPU cores used: ", n.nodes)
-        
-            # Slim alignment container – only what recover.weaker actually needs
-            aligned.slim <- list(
-                aligned.ftrs = aligned$aligned.ftrs,
-                pk.times     = aligned$pk.times,
-                mz.tol       = aligned$mz.tol,
-                chr.tol      = aligned$chr.tol
-            )
-        
-            # Build per-file task objects (each holds only the slice of interest)
-            tasks <- lapply(to.do, function(j) {
-                list(
-                    j        = j,
-                    filename = files[j],
-                    f1       = features[[j]],
-                    f2       = f2[[j]],
-                    out      = worklist[j]
-                )
-            })
-        
-            # Start cluster
-            cl <- parallel::makeCluster(n.nodes)
-            on.exit(try(parallel::stopCluster(cl), silent = TRUE), add = TRUE)
-        
-            # Load package(s) once on each worker
-            parallel::clusterEvalQ(cl, {
-                library(apLCMS)
-                NULL
-            })
-        
-            # Export only scalar / small objects needed by every task
-            parallel::clusterExport(
-                cl,
-                varlist = c(
-                    "aligned.slim",
-                    "recover.mz.range", "recover.chr.range",
-                    "use.observed.range", "mz.tol",
-                    "min.bw", "max.bw", "recover.min.count"
-                ),
-                envir = environment()
-            )
-        
-            # Progress bar
-            pb <- txtProgressBar(min = 0, max = length(tasks), style = 3)
-            on.exit(try(close(pb), silent = TRUE), add = TRUE)
-            completed <- 0L
-        
-            # To accumulate results (including failures)
-            results <- vector("list", length(tasks))
-        
-            # Worker function: receives exactly ONE task (only that slice is serialized)
-            worker_fun <- function(task) {
-                j        <- task$j
-                filename <- task$filename
-                this.f1  <- task$f1
-                this.f2  <- task$f2
-                outname  <- task$out
-        
-                # Encapsulate recovery in tryCatch to record errors / warnings
-                ans <- tryCatch({
-                    this.recovered <- recover.weaker(
-                        filename           = filename,
-                        loc                = j,
-                        aligned.ftrs       = aligned.slim$aligned.ftrs,
-                        pk.times           = aligned.slim$pk.times,
-                        align.mz.tol       = aligned.slim$mz.tol,
-                        align.chr.tol      = aligned.slim$chr.tol,
-                        this.f1            = this.f1,
-                        this.f2            = this.f2,
-                        mz.range           = recover.mz.range,
-                        chr.range          = recover.chr.range,
-                        use.observed.range = use.observed.range,
-                        orig.tol           = mz.tol,
-                        min.bw             = min.bw,
-                        max.bw             = max.bw,
-                        bandwidth          = 0.5,
-                        recover.min.count  = recover.min.count
-                    )
-        
-                    save(this.recovered, file = outname)
-        
-                    list(j = j, ok = TRUE, out = outname, error = NA_character_, warning = NA_character_)
-                },
-                warning = function(w) {
-                    warnfile <- paste0(outname, ".warn.txt")
-                    msg <- paste0(
-                        format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
-                        " RECOVERY_WARNING index=", j,
-                        " file=", filename, " : ", conditionMessage(w), "\n"
-                    )
-                    cat(msg, file = warnfile, append = TRUE)
-                    # Muffle the warning but still report status
-                    invokeRestart("muffleWarning")
-                    list(j = j, ok = TRUE, out = outname, error = NA_character_, warning = conditionMessage(w))
-                },
-                error = function(e) {
-                    errfile <- paste0(outname, ".error.txt")
-                    msg <- paste0(
-                        format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
-                        " RECOVERY_ERROR index=", j,
-                        " file=", filename, " : ", conditionMessage(e), "\n"
-                    )
-                    cat(msg, file = errfile, append = TRUE)
-                    list(j = j, ok = FALSE, out = outname, error = conditionMessage(e), warning = NA_character_)
-                })
-        
-                ans
-            }
-        
-            # Load-balanced apply; each task ships only its slice
-            idx <- 0L
-            for (res in parallel::parLapplyLB(cl, tasks, worker_fun)) {
-                idx <- idx + 1L
-                results[[idx]] <- res
-                setTxtProgressBar(pb, idx)
-            }
-        
-            # Summarize failures (if any)
-            status.df <- do.call(rbind, lapply(results, function(x) {
-                if (is.null(x)) return(data.frame(j = NA_integer_, ok = FALSE, error = "UNKNOWN", warning = NA_character_))
-                data.frame(
-                    j        = x$j,
-                    ok       = x$ok,
-                    error    = x$error,
-                    warning  = x$warning,
-                    stringsAsFactors = FALSE
-                )
-            }))
-        
-            failed <- status.df[!status.df$ok, , drop = FALSE]
-            if (nrow(failed) > 0) {
-                message("Weak-signal recovery: ", nrow(failed), " file(s) failed. Indices: ",
-                        paste(failed$j, collapse = ", "))
-                # Optional: write a consolidated failure log
-                fail.log <- "recover.weaker_failures.log"
-                write.table(
-                    failed,
-                    file = fail.log,
-                    quote = FALSE,
-                    sep = "\t",
-                    row.names = FALSE
-                )
-                message("Failure details written to: ", fail.log)
-            } else {
-                message("Weak-signal recovery finished without fatal errors.")
-            }
-        
-            gc()
-        }
-        ### --- End enhanced weak-signal recovery block ---
-        ###############################################################################################
-
-        ###############################################################################################
-        # 12. Build final alignment object by injecting recovered intensities/times; collect outputs for return
-        new.aligned <- aligned
-        for (i in 1:length(files)) {
-            # load gap filled feature
-            feature.recover.name <- paste(strsplit(tolower(files[i]), "\\.")[[1]][1], suf, ".recover", sep = "_")
-            load(feature.recover.name)
-
-            # update the log file
-            cat(feature.recover.name, "\n")
-
-            # if the gap filling part has any bugs, it attempts to redo it to avoid the error out
-            if (length(this.recovered$this.ftrs) != nrow(aligned$aligned.ftrs)) {
-                message("Stale recovery cache (feature count mismatch). Recomputing: ", feature.recover.name)
-                message(paste0("this.recovered$this.ftrs has ", length(this.recovered$this.ftrs), " rows", ", but aligned$aligned.ftrs has", nrow(aligned$aligned.ftrs), " rows"))
-                this.recovered <- recover.weaker(filename = files[i], loc = i, aligned.ftrs = aligned$aligned.ftrs, pk.times = aligned$pk.times, align.mz.tol = aligned$mz.tol, align.chr.tol = aligned$chr.tol, this.f1 = features[[i]], this.f2 = f2[[i]], mz.range = recover.mz.range, chr.range = recover.chr.range, use.observed.range = use.observed.range, orig.tol = mz.tol, min.bw = min.bw, max.bw = max.bw, bandwidth = .5, recover.min.count = recover.min.count)
-                save(this.recovered, file = feature.recover.name)
-                message("update\n")
-                message(paste0("this.recovered$this.ftrs has ", length(this.recovered$this.ftrs), " rows", ", and aligned$aligned.ftrs has", nrow(aligned$aligned.ftrs), " rows"))
-            }
-            
-            # append gap filled features
-            new.aligned$aligned.ftrs[, i + 4] <- this.recovered$this.ftrs
-            new.aligned$pk.times[, i + 4] <- this.recovered$this.times
-            new.aligned$features[[i]] <- this.recovered$this.f1
-            new.aligned$f2[[i]] <- this.recovered$this.f2
-        }
-        ###############################################################################################
-
-        #################################################################################################
-        # 13. Final assembly of return list object consolidating raw, adjusted, aligned and recovered tables
-        rec <- new("list")
-        colnames(aligned$aligned.ftrs) <- c("mz", "time", "mz.min", "mz.max", files)
-        colnames(aligned$pk.times) <- c("mz", "time", "mz.min", "mz.max", files)
-        colnames(new.aligned$aligned.ftrs) <- c("mz", "time", "mz.min", "mz.max", files)
-        colnames(new.aligned$pk.times) <- c("mz", "time", "mz.min", "mz.max", files)
-        
-        rec$features <- new.aligned$features
-        rec$features2 <- new.aligned$f2
-        rec$aligned.ftrs <- aligned$aligned.ftrs
-        rec$pk.times <- aligned$pk.times
-        rec$final.ftrs <- new.aligned$aligned.ftrs
-        rec$final.times <- new.aligned$pk.times
-        rec$align.mz.tol <- new.aligned$mz.tol
-        rec$align.chr.tol <- new.aligned$chr.tol
-        rec$mz.tol <- mz.tol
-
-        ## return the list. final.ftrs is the feature table with both feature alignment and gap filling. aligned.ftrs is the feature table with only feature alignment.
-        return(rec)
-    }
+    rec <- new("list")
+    rec$features <- lapply(recovered, `[[`, "this.f1")
+    rec$features2 <- lapply(recovered, `[[`, "this.f2")
+    rec$aligned.ftrs <- aligned$aligned.ftrs
+    rec$pk.times <- aligned$pk.times
+    rec$final.ftrs <- final.ftrs
+    rec$final.times <- final.times
+    rec$align.mz.tol <- aligned$mz.tol
+    rec$align.chr.tol <- aligned$chr.tol
+    rec$mz.tol <- mz.tol
+    return(rec)
 }

@@ -11,7 +11,7 @@
 #' @param batch.align.chr.tol The RT tolerance for between-batch alignment.
 #' @param file.pattern The pattern in the names of the files to be processed. The default is ".cdf". Other formats supported by mzR package can also be used, e.g. "mzML" etc.
 #' @param known.table A data frame containing the known metabolite ions and previously found features. It contains 18 columns: "chemical_formula": the chemical formula if knonw; "HMDB_ID": HMDB ID if known; "KEGG_compound_ID": KEGG compound ID if known; "neutral.mass": the neutral mass if known: "ion.type": the ion form, such as H+, Na+, ..., if known; "m.z": m/z value, either theoretical for known metabolites, or mean observed value for unknown but previously found features; "Number_profiles_processed": the total number of LC/MS profiles that were used to build this database; "Percent_found": in what percentage was this feature found historically amount all data processed in building this database; "mz_min": the minimum m/z value observed for this feature; "mz_max": the maximum m/z value observed for this feature; "RT_mean": the mean retention time observed for this feature; "RT_sd": the standard deviation of retention time observed for this feature; "RT_min": the minimum retention time observed for this feature; "RT_max": the maximum retention time observed for this feature; "int_mean.log.": the mean log intensity observed for this feature; "int_sd.log.": the standard deviation of log intensity observed for this feature; "int_min.log.": the minimum log intensity observed for this feature; "int_max.log.": the maximum log intensity observed for this feature;
-#' @param n.nodes The number of CPU cores to be used through doSNOW.
+#' @param n.nodes The number of raw files that are processed at the same time. Each one uses a processor core and memory.
 #' @param min.pres This is a parameter of thr run filter, to be passed to the function proc.cdf(). Please see the help for proc.cdf() for details.
 #' @param min.run This is a parameter of thr run filter, to be passed to the function proc.cdf(). Please see the help for proc.cdf() for details.
 #' @param mz.tol The user can provide the m/z tolerance level for peak identification. This value is expressed as the percentage of the m/z value. This value, multiplied by the m/z value, becomes the cutoff level. Please see the help for proc.cdf() for details.
@@ -22,7 +22,7 @@
 #' @param min.bw The minimum bandwidth in the smoother in prof.to.features(). Please see the help file for prof.to.features() for details.
 #' @param max.bw The maximum bandwidth in the smoother in prof.to.features(). Please see the help file for prof.to.features() for details.
 #' @param sd.cut A parameter for the prof.to.features() function. A vector of two. Features with standard deviation outside the range defined by the two numbers are eliminated.
-#' @param sigma.ratio.lim A parameter for the prof.to.features() function. A vector of two. It enforces the belief of the range of the ratio between the left-standard deviation and the righ-standard deviation of the bi-Gaussian fuction used to fit the data.
+#' @param sigma.ratio.lim A parameter for the prof.to.features() function. A vector of two. It enforces the belief of the range of the ratio between the left-standard deviation and the righ-standard deviation of the bi-Gaussian fuction used to fit the data. Note: as in the original apLCMS, this function does not hand the value to prof.to.features(), whose default c(0.1, 10) always applies.
 #' @param component.eliminate In fitting mixture of bi-Gaussian (or Gaussian) model of an EIC, when a component accounts for a proportion of intensities less than this value, the component will be ignored.
 #' @param moment.power The power parameter for data transformation when fitting the bi-Gaussian or Gaussian mixture model in an EIC.
 #' @param align.chr.tol The user can provide the elution time tolerance level to override the program's selection. This value is in the same unit as the elution time, normaly seconds. Please see the help for match.time() for details.
@@ -42,13 +42,14 @@
 #'   \item{batchwise.results}{A list. Each item in the list is the product of semi.sup() from a single batch.}
 #'   \item{final.ftrs}{Feature table. This is the end product of the function.}
 #'
-#' @author Tianwei Yu < tianwei.yu@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso semi.sup, cdf.to.ftrs, proc.cdf, prof.to.feature, adjust.time, feature.align, recover.weaker
 #'
-#' @keywords models
+#' @export two.step.hybrid
 two.step.hybrid <- function(folder, info, min.within.batch.prop.detect = 0.1, min.within.batch.prop.report = 0.5, min.batch.prop = 0.5, batch.align.mz.tol = 1e-5, batch.align.chr.tol = 50, file.pattern = ".cdf", known.table = NA, n.nodes = 4, min.pres = 0.5, min.run = 12, mz.tol = 1e-5, baseline.correct.noise.percentile = 0.05, shape.model = "bi-Gaussian", baseline.correct = 0, peak.estim.method = "moment", min.bw = NA, max.bw = NA, sd.cut = c(0.1, 100), sigma.ratio.lim = c(0.05, 20), component.eliminate = 0.01, moment.power = 2, align.mz.tol = NA, align.chr.tol = NA, max.align.mz.diff = 0.01, pre.process = FALSE, recover.mz.range = NA, recover.chr.range = NA, use.observed.range = TRUE, match.tol.ppm = NA, new.feature.min.count = 2, recover.min.count = 3) {
     # 1. Initialize: set working directory and parse batch info
+    folder <- normalizePath(folder)
     setwd(folder)
     info <- as.matrix(as.data.frame(info))
     batches <- unique(info[, 2])
@@ -83,23 +84,14 @@ two.step.hybrid <- function(folder, info, min.within.batch.prop.detect = 0.1, mi
     }
 
     # 4. Adjust retention time between batches and align features across batches
-    cl <- makeCluster(n.nodes)
-    registerDoParallel(cl)
-    clusterEvalQ(cl, library(apLCMS))
-
-    fake2 <- adjust.time(fake.features, mz.tol = batch.align.mz.tol, chr.tol = batch.align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff)
+    fake2 <- adjust.time(fake.features, mz.tol = batch.align.mz.tol, chr.tol = batch.align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes)
 
     message("Alignment across batches")
-    fake3 <- feature.align(fake2, min.exp = ceiling(min.batch.prop * length(batches)), mz.tol = batch.align.mz.tol, chr.tol = batch.align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff)
+    fake3 <- feature.align(fake2, min.exp = ceiling(min.batch.prop * length(batches)), mz.tol = batch.align.mz.tol, chr.tol = batch.align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes)
 
-    stopCluster(cl)
 
     # 5. Recover weaker signals by mapping batchwise features to cross-batch alignment and searching within raw profiles
     message("Recovery across batches")
-
-    cl <- makeCluster(n.nodes)
-    registerDoParallel(cl)
-    clusterEvalQ(cl, library(apLCMS))
 
     for (batch.i in 1:length(batches)) {
         this.fake <- batchwise[[batch.i]]$final.ftrs
@@ -114,11 +106,7 @@ two.step.hybrid <- function(folder, info, min.within.batch.prop.detect = 0.1, mi
 
         # adjusting the time (already within batch adjusted)
         for (j in 1:length(this.features)) {
-            for (i in 1:nrow(this.features[[j]])) {
-                diff.time <- abs(orig.time - this.features[[j]][i, 2])
-                sel <- which(diff.time == min(diff.time))[1]
-                this.features[[j]][i, 2] <- adjusted.time[sel]
-            }
+            this.features[[j]][, 2] <- adjusted.time[nearest_position(this.features[[j]][, 2], orig.time)]
         }
 
         # 6. Pair cross-batch rows to within-batch features by m/z window and nearest RT; aggregate if multiple hits
@@ -165,12 +153,12 @@ two.step.hybrid <- function(folder, info, min.within.batch.prop.detect = 0.1, mi
         that.pk.time <- cbind(fake3$aligned.ftrs[, 1:4], this.pk.time)
 
         # 7. Per-file weak-signal recovery using recover.weaker() and current batchwise time maps
-        new.this.aligned <- foreach(i = 1:ncol(this.aligned), .combine = cbind) %dopar% {
+        new.this.aligned <- run_parallel(1:ncol(this.aligned), function(i) {
             r <- recover.weaker(filename = colnames(this.aligned)[i], loc = i, aligned.ftrs = that.aligned, pk.times = that.pk.time, align.mz.tol = batch.align.mz.tol, align.chr.tol = batch.align.chr.tol, this.f1 = batchwise[[batch.i]]$features[[i]], this.f2 = batchwise[[batch.i]]$features2[[i]], mz.range = recover.mz.range, chr.range = recover.chr.range, use.observed.range = use.observed.range, orig.tol = mz.tol, min.bw = min.bw, max.bw = max.bw, bandwidth = .5, recover.min.count = recover.min.count)
 
             r$this.ftrs
-        }
-
+        }, n.nodes)
+        new.this.aligned <- do.call(cbind, new.this.aligned)
         colnames(new.this.aligned) <- colnames(this.aligned)
 
         # If there is only one batch, the aligned matrix will be the new.this.aligned matrix
@@ -196,7 +184,6 @@ two.step.hybrid <- function(folder, info, min.within.batch.prop.detect = 0.1, mi
     batch.presence <- apply(batch.presence.mat, 1, sum) / ncol(batch.presence.mat)
     final.aligned <- aligned[which(batch.presence >= min.batch.prop), ]
 
-    stopCluster(cl)
     # 9. Return both batchwise outputs and final cross-batch table
     to.return <- new("list")
     to.return$batchwise.results <- batchwise

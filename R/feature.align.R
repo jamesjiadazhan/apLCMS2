@@ -8,7 +8,7 @@
 #' @param chr.tol The retention time tolerance level for peak alignment. The default is NA, which allows the program to search for the tolerance level based on the data.
 #' @param find.tol.max.d Argument passed to find.tol(). Consider only m/z diffs smaller than this value.This is only used when the mz.tol is NA.
 #' @param max.align.mz.diff As the m/z tolerance is expressed in relative terms (ppm), it may not be suitable when the m/z range is wide. This parameter limits the tolerance in absolute terms. It mostly influences feature matching in higher m/z range.
-#' @param n.nodes The number of CPU cores to be used through parallel processing.
+#' @param n.nodes the number of processor cores to use.
 #'
 #' @details The function first searches for the m/z tolerance level using a mixture model. After the mz.tol is obtained, the peaks are grouped based on it. Consecutive peaks with m/z value difference smaller than the tolerance level are considered to belong to the same peak group. Non-parametric density estimation within each peak group is used to further split peak groups.
 #' The function then searches for the retention time tolerance level. Because the peaks are grouped using m/z, only metabolites that share m/z require this parameter. A rather lenient retention time tolerance level is found using a mixture model. After splitting the peak groups by this value, non-parametric density estimation is used to further split peak groups. Peaks belonging to one group are considered to correspond to the same feature.
@@ -19,7 +19,7 @@
 #'   \item{mz.tol}{The m/z tolerance used in the alignment.}
 #'   \item{chr.tol}{The elution time tolerance in the alignment.}
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso proc.to.feature
 #'
@@ -31,8 +31,7 @@
 #' this.aligned$aligned.ftrs[1:5,]
 #' this.aligned$pk.times[1:5,]
 #'
-#' @keywords models
-# 1. High-level alignment routine: find tolerances, group by m/z and RT, then construct per-feature intensity/time matrices
+#' @export feature.align
 feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find.tol.max.d = 1e-4, max.align.mz.diff = 0.01, n.nodes = 1) {
     # 2. Arrange plotting panels to display progress messages and QC histograms
     par(mfrow = c(3, 2))
@@ -53,10 +52,17 @@ feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find
             this.strengths[this.pick[6]] <- this.pick[5]
             return(c(this.pick[1], this.pick[2], this.pick[1], this.pick[1], this.strengths))
         } else {
-            for (m in 1:length(this.strengths)) {
-                # 9. Aggregate intensities within the same experiment either by sum or median
-                if (use == "sum") this.strengths[m] <- sum(this.pick[this.pick[, 6] == m, 5])
-                if (use == "median") this.strengths[m] <- median(this.pick[this.pick[, 6] == m, 5])
+            # 9. Aggregate intensities within the same experiment either by sum or median.
+            #    Only experiments with several peaks need the calculation; those without a peak get 0 (sum) or NA (median)
+            this.lab <- this.pick[, 6]
+            #    A peak without a retention time makes the whole row NA.
+            if (use == "median" || anyNA(this.lab)) this.strengths <- rep(NA_real_, num.exp)
+            if (!anyNA(this.lab)) {
+                this.strengths[this.lab] <- this.pick[, 5]
+                for (m in unique(this.lab[duplicated(this.lab)])) {
+                    if (use == "sum") this.strengths[m] <- sum(this.pick[this.lab == m, 5])
+                    if (use == "median") this.strengths[m] <- median(this.pick[this.lab == m, 5])
+                }
             }
             # 10. Return representative mz/chr and per-experiment intensities
             return(c(mean(this.pick[, 1]), mean(this.pick[, 2]), min(this.pick[, 1]), max(this.pick[, 1]), this.strengths))
@@ -121,9 +127,10 @@ feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find
 
 
         # 18. For each experiment, attach lab/group information; also keep area
+        lab.rows <- split(seq_along(all.ft$lab), factor(all.ft$lab, levels = 1:num.exp))
         for (i in 1:num.exp) {        
             this <- features[[i]]
-            sel <- which(all.ft$lab == i)
+            sel <- lab.rows[[i]]
             that <- cbind(all.ft$mz[sel], all.ft$chr[sel], all.ft$grps[sel])
             this <- this[order(this[, 1], this[, 2]), ]
             that <- that[order(that[, 1], that[, 2]), ]
@@ -142,14 +149,14 @@ feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find
 
         sel.labels <- as.numeric(names(ttt)[ttt >= min.exp])
 
-        # 20. Parallelize loop over selected groups; compute per-feature summaries
-        cl <- parallel::makeCluster(n.nodes)
+        # Rows of every selected group, collected once instead of scanning all peaks for each group
+        grp.rows <- split(seq_along(grps), factor(grps, levels = sel.labels))
 
-        aligned.ftrs <- parallel::parLapply(cl, 1:length(sel.labels), function(i) {
+        # 20. Loop over the selected groups on several cores; compute per-feature summaries
+        aligned.ftrs <- run_parallel(1:length(sel.labels), function(i) {
 
-            if (i %% 100 == 0) gc()
             this.return <- NULL
-            sel <- which(grps == sel.labels[i])
+            sel <- grp.rows[[i]]
 
             if (length(sel) > 1) {
                 this <- cbind(masses[sel], chr[sel], chr[sel], chr[sel], area[sel], lab[sel])
@@ -159,7 +166,9 @@ feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find
                     turns <- find.turn.point(this.den$y)
                     pks <- this.den$x[turns$pks]
                     vlys <- this.den$x[turns$vlys]
-                    for (j in 1:length(pks)) {
+                    # the last qualifying sub-cluster is the one reported: search backwards and stop there
+                    for (j in length(pks):1) {
+                        if (!is.null(this.return)) break
 
                         this.lower <- max(vlys[vlys < pks[j]])
                         this.upper <- min(vlys[vlys > pks[j]])
@@ -174,7 +183,7 @@ feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find
                                 that.turns <- find.turn.point(that.den$y)
                                 that.pks <- that.den$x[that.turns$pks]
                                 that.vlys <- that.den$x[that.turns$vlys]
-                                for (k in 1:length(that.pks)) {
+                                for (k in length(that.pks):1) {
                                     that.lower <- max(that.vlys[that.vlys < that.pks[k]])
                                     that.upper <- min(that.vlys[that.vlys > that.pks[k]])
 
@@ -183,6 +192,7 @@ feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find
                                         if (length(unique(thee[, 6])) >= min.exp) {
                                             # 23. Build one row per feature using sum of intensities; and a corresponding row using median RT per experiment
                                             this.return <- c(to.attach(thee, num.exp, use = "sum"), to.attach(thee[, c(1, 2, 3, 4, 2, 6)], num.exp, use = "median"), sd(thee[, 1], na.rm = TRUE))
+                                            break
                                         }
                                     }
                                 }
@@ -198,11 +208,8 @@ feature.align <- function(features, min.exp = 2, mz.tol = NA, chr.tol = NA, find
                 }
             }
 
-            sink()
-            rm(list = ls()[ls() != 'this.return'])
             return(this.return)
-        })
-        parallel::stopCluster(cl)
+        }, n.nodes, small.tasks = TRUE)
         
         # 25. Combine parallel results; split into aligned.ftrs (intensities) and pk.times (times)
         aligned.ftrs <- do.call(rbind, aligned.ftrs)

@@ -8,13 +8,14 @@
 #' @param colors The vector of colors to be used for the line plots of time adjustments. The default is NA, in which case the program uses a set of default color set.
 #' @param find.tol.max.d Argument passed to find.tol(). Consider only m/z diffs smaller than this value. This is only used when the mz.tol is NA.
 #' @param max.align.mz.diff As the m/z tolerance is expressed in relative terms (ppm), it may not be suitable when the m/z range is wide. This parameter limits the tolerance in absolute terms. It mostly influences feature matching in higher m/z range.
+#' @param n.nodes the number of processor cores to use.
 #'
 #' @details The function first searches for the m/z tolerance level using a mixture model. After the mz.tol is obtained, the peaks are grouped based on it. The function then searches for the retention time tolerance level. Because the peaks are grouped using m/z, only metabolites that share m/z require this parameter. A rather lenient retention time tolerance level is found using a mixture model.
 #' The profile with the highest number of peaks is selected as the template and every other spetrum is adjusted to it one at a time. At every m/z value, if each of the two spetra has just one peak, and the peaks are within the retention time tolerance range, the pair of retention time values are used in the curve fitting. A kernel smoother is fitted using the difference in retention time against the retention time in the profile to be adjusted.
 #'
 #' @return A list object with the exact same structure as the input object features, i.e. one matrix per profile being processed. The only difference this output object has with the input object is that the retention time column in each of the matrices is changed to new adjusted values.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso feature.align
 #'
@@ -22,8 +23,8 @@
 #' data(features)
 #' adjusted<-adjust.time(features, colors=c("red","blue","green","cyan"))
 #'
-#' @keywords models
-adjust.time <- function(features, mz.tol = NA, chr.tol = NA, colors = NA, find.tol.max.d = 1e-4, max.align.mz.diff = 0.01) {
+#' @export adjust.time
+adjust.time <- function(features, mz.tol = NA, chr.tol = NA, colors = NA, find.tol.max.d = 1e-4, max.align.mz.diff = 0.01, n.nodes = 1) {
     # 1. Summarize feature list to determine number of experiments
     num.exp <- nrow(summary(features))
     # 2. Proceed only when multiple experiments are present
@@ -75,9 +76,10 @@ adjust.time <- function(features, mz.tol = NA, chr.tol = NA, colors = NA, find.t
         message(paste("m/z tolerance level: ", mz.tol))
         message(paste("time tolerance level:", chr.tol))
 
+        lab.rows <- split(seq_along(all.ft$lab), factor(all.ft$lab, levels = 1:num.exp))
         for (i in 1:num.exp) {        
             this <- features[[i]]
-            sel <- which(all.ft$lab == i)
+            sel <- lab.rows[[i]]
             that <- cbind(all.ft$mz[sel], all.ft$chr[sel], all.ft$grps[sel])
             this <- this[order(this[, 1], this[, 2]), ]
             that <- that[order(that[, 1], that[, 2]), ]
@@ -92,7 +94,7 @@ adjust.time <- function(features, mz.tol = NA, chr.tol = NA, colors = NA, find.t
 
         candi <- features[[template]][, 1:2]
 
-        features.2 <- foreach(j = 1:num.exp) %dopar% {
+        features.2 <- run_parallel(1:num.exp, function(j) {
             this.feature <- features[[j]]
             if (j != template) {
                 this.comb <- rbind(cbind(candi, rep(template, nrow(candi))), cbind(this.feature[, 1:2], rep(j, nrow(this.feature))))
@@ -135,7 +137,7 @@ adjust.time <- function(features, mz.tol = NA, chr.tol = NA, colors = NA, find.t
                 }
             }
             this.feature
-        }
+        }, n.nodes, small.tasks = TRUE)
     } else {
         message("Only one sample.  No need to correct for time.")
     }

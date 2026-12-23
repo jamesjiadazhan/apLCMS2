@@ -19,16 +19,16 @@
 #' @param remove.bottom.ftrs The number of worst performing data features to remove before model building.
 #' @param max.fpr The proportion of unmatched features to be selected in the feature detection step.
 #' @param min.tpr The proportion of matched features to be selected in the feature detection step.
-#' @param intensity.weighted Whether to weight the local density by signal intensities.
+#' @param intensity.weighted Whether to weight the local density by signal intensities. It has no effect when peaks are selected by machine learning.
 #'
 #' @details The subroutine takes CDF, mxml etc LC/MS profile.
 #' First the profile is sliced into EICs using adaptive binning. Then data features are extracted from each EIC. The EICs are classified into two groups: those that have m/z values that match to known m/z values, and those that don't. Classification models are built to separate the two classes, and each EIC is given a score by the classification model. Those with better scores are selected to enter the feature quantification step.
 #'
 #' @return A matrix with four columns: m/z value, retention time, intensity, and group number.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 learn.cdf <- function(filename, tol = 2e-5, min.run = 4, min.pres = 0.3, baseline.correct = 0, ridge.smoother.window = 50, smoother.window = c(1, 5, 10), known.mz, match.tol.ppm = 5, do.plot = FALSE, pos.confidence = 0.99, neg.confidence = 0.99, max.ftrs.to.use = 10, do.grp.reduce = TRUE, remove.bottom.ftrs = 0, max.fpr = seq(0, 0.6, by = 0.1), min.tpr = seq(0.8, 1, by = 0.1), intensity.weighted = FALSE) {
     # 1. Optionally set up plotting layout
     if (do.plot) par(mfrow = c(2, 2))
@@ -51,7 +51,7 @@ learn.cdf <- function(filename, tol = 2e-5, min.run = 4, min.pres = 0.3, baselin
         # 6. Load raw LC/MS profile
         this <- load.lcms(filename)
         # 7. Group signals into EICs using adaptive binning
-        raw.prof <- adaptive.bin.2(this, tol = tol, ridge.smoother.window = ridge.smoother.window, baseline.correct = baseline.correct, weighted = intensity.weighted)
+        raw.prof <- adaptive.bin.2(this, tol = tol, ridge.smoother.window = ridge.smoother.window, baseline.correct = baseline.correct)
         # 8. Save processed profile for reuse
         save(raw.prof, file = this.name)
     }

@@ -5,7 +5,7 @@
 #' @param folder The folder where all CDF files to be processed are located. For example "C:/CDF/this_experiment"
 #' @param file.pattern The pattern in the names of the files to be processed. The default is ".cdf". Other formats supported by mzR package can also be used, e.g. "mzML" etc.
 #' @param known.table A data frame containing the known metabolite ions and previously found features. It contains 18 columns: "chemical_formula": the chemical formula if knonw; "HMDB_ID": HMDB ID if known; "KEGG_compound_ID": KEGG compound ID if known; "neutral.mass": the neutral mass if known: "ion.type": the ion form, such as H+, Na+, ..., if known; "m.z": m/z value, either theoretical for known metabolites, or mean observed value for unknown but previously found features; "Number_profiles_processed": the total number of LC/MS profiles that were used to build this database; "Percent_found": in what percentage was this feature found historically amount all data processed in building this database; "mz_min": the minimum m/z value observed for this feature; "mz_max": the maximum m/z value observed for this feature; "RT_mean": the mean retention time observed for this feature; "RT_sd": the standard deviation of retention time observed for this feature; "RT_min": the minimum retention time observed for this feature; "RT_max": the maximum retention time observed for this feature; "int_mean.log.": the mean log intensity observed for this feature; "int_sd.log.": the standard deviation of log intensity observed for this feature; "int_min.log.": the minimum log intensity observed for this feature; "int_max.log.": the maximum log intensity observed for this feature;
-#' @param n.nodes The number of CPU cores to be used through doSNOW.
+#' @param n.nodes The number of raw files that are processed at the same time. Each one uses a processor core and memory.
 #' @param min.exp If a feature is to be included in the final feature table, it must be present in at least this number of spectra.
 #' @param min.pres This is a parameter of thr run filter, to be passed to the function proc.cdf(). Please see the help for proc.cdf() for details.
 #' @param min.run This is a parameter of thr run filter, to be passed to the function proc.cdf(). Please see the help for proc.cdf() for details.
@@ -18,7 +18,7 @@
 #' @param sd.cut A parameter for the prof.to.features() function. A vector of two. Features with standard deviation outside the range defined by the two numbers are eliminated.
 #' @param component.eliminate In fitting mixture of bi-Gaussian (or Gaussian) model of an EIC, when a component accounts for a proportion of intensities less than this value, the component will be ignored.
 #' @param moment.power The power parameter for data transformation when fitting the bi-Gaussian or Gaussian mixture model in an EIC.
-#' @param sigma.ratio.lim A parameter for the prof.to.features() function. A vector of two. It enforces the belief of the range of the ratio between the left-standard deviation and the righ-standard deviation of the bi-Gaussian fuction used to fit the data.
+#' @param sigma.ratio.lim A parameter for the prof.to.features() function. A vector of two. It enforces the belief of the range of the ratio between the left-standard deviation and the righ-standard deviation of the bi-Gaussian fuction used to fit the data. Note: as in the original apLCMS, this function does not hand the value to prof.to.features(), whose default c(0.1, 10) always applies.
 #' @param subs If not all the CDF files in the folder are to be processed, the user can define a subset using this parameter. For example, subs=15:30, or subs=c(2,4,6,8)
 #' @param align.chr.tol The user can provide the elution time tolerance level to override the program's selection. This value is in the same unit as the elution time, normaly seconds. Please see the help for match.time() for details.
 #' @param align.mz.tol The user can provide the m/z tolerance level for peak alignment to override the program's selection. This value is expressed as the percentage of the m/z value. This value, multiplied by the m/z value, becomes the cutoff level.Please see the help for feature.align() for details.
@@ -40,7 +40,7 @@
 #' @param remove.bottom.ftrs The number of worst performing data features to remove before model building.
 #' @param max.fpr The proportion of unmatched features to be selected in the feature detection step.
 #' @param min.tpr The proportion of matched features to be selected in the feature detection step.
-#' @param intensity.weighted Whether to weight the local density by signal intensities in the initial peak detection stage.
+#' @param intensity.weighted Whether to weight the local density by signal intensities in the initial peak detection stage. It has no effect when peaks are selected by machine learning.
 #'
 #' @details The function first conducts a machine-learning feature detection in the new dataset. And the conducts the regular feature alignment, retention time adjustment and weak signal recovery.
 #'
@@ -57,250 +57,91 @@
 #'   \item{updated.known.table}{ The known table updated using the newly processed data. It should be used for future datasets generated using the same machine and LC column. }
 #'   \item{ftrs.known.table.pairing}{ The paring information between the feature table of the current dataset and the known feature tabel. }
 #'
-#' @author Tianwei Yu < tianwei.yu@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso cdf.to.ftrs, semi.sup, learn.cdf, prof.to.feature, adjust.time, feature.align, recover.weaker
 #'
-#' @keywords models
+#' @export semi.sup.learn
 semi.sup.learn <- function(folder, file.pattern = ".cdf", known.table = NA, n.nodes = 4, min.exp = 2, min.pres = 0.3, min.run = 4, mz.tol = 1e-5, shape.model = "bi-Gaussian", baseline.correct = 0, peak.estim.method = "moment", min.bw = NA, max.bw = NA, sd.cut = c(0.01, 500), component.eliminate = 0.01, moment.power = 1, sigma.ratio.lim = c(0.01, 100), subs = NULL, align.mz.tol = NA, align.chr.tol = NA, max.align.mz.diff = 0.01, pre.process = FALSE, recover.mz.range = NA, recover.chr.range = NA, use.observed.range = TRUE, match.tol.ppm = 5, new.feature.min.count = 2, recover.min.count = 3, use.learn = TRUE, ridge.smoother.window = 50, smoother.window = c(1, 5, 10), pos.confidence = 0.99, neg.confidence = 0.99, max.ftrs.to.use = 10, do.grp.reduce = TRUE, remove.bottom.ftrs = 0, max.fpr = 0.5, min.tpr = 0.9, intensity.weighted = FALSE) {
-    # 1. Setup: libraries, working dir, discover files and optional subsetting
-    library(mzR)
-    library(doparallel)
+    if (use.learn) need_packages(c("randomForest", "e1071", "gbm", "ROCR", "ROCS"), "peak selection by machine learning")
+
+    # 1. Find the raw files. Results are saved in the same folder, so that an interrupted run continues.
     setwd(folder)
+    files <- list_raw_files(file.pattern, subs)
+    dir.create("error_files", showWarnings = FALSE)
 
-    files <- dir(pattern = file.pattern, ignore.case = TRUE)
-    files <- files[order(files)]
-    if (!is.null(subs)) {
-        if (!is.na(subs[1])) files <- files[subs]
-    }
-
-    ###############################################################################################
-
-    # 2. Parallel per-file processing: ML-based or standard detection to produce .profile and .feature caches
-    dir.create("error_files")
-    message("***************************** Profile data --> feature lists *****************************")
+    # 2. The names of the saved files contain the settings, so different settings never share results
     suf.prof <- paste(min.pres, min.run, mz.tol, baseline.correct, sep = "_")
     if (use.learn) suf.prof <- paste(min.run, min.pres, ridge.smoother.window, mz.tol, baseline.correct, max.ftrs.to.use, do.grp.reduce, remove.bottom.ftrs, max.fpr, min.tpr, sep = "_")
     suf <- paste(suf.prof, shape.model, min.run, min.pres, sd.cut[1], sd.cut[2], component.eliminate, moment.power, sep = "_")
     if (shape.model == "bi-Gaussian") suf <- paste(suf, sigma.ratio.lim[1], sigma.ratio.lim[2], sep = "_")
 
-    cl <- parallel::makeCluster(n.nodes)
-    registerDoParallel(cl)
+    # 3. Detect the peaks of each file that has no saved peak table yet. With use.learn, the noise is
+    # filtered by a model that is trained on the known m/z values. Otherwise the run filter is used.
+    message("***************************** Profile data --> feature lists *****************************")
+    feature.files <- cache_name(files, suf, min.bw, max.bw, ".feature")
+    profile.files <- cache_name(files, suf.prof, ".profile")
+    to.do <- which(!(feature.files %in% dir()))
+    detect_features(files[to.do], profile.files[to.do], feature.files[to.do], n.nodes = n.nodes,
+        make.profile = function(i) {
+            j <- to.do[i]
+            if (profile.files[j] %in% dir()) return(load_object(profile.files[j], "this.prof"))
+            if (!use.learn) return(proc.cdf(files[j], min.pres = min.pres, min.run = min.run, tol = mz.tol, baseline.correct = baseline.correct, do.plot = FALSE, intensity.weighted = intensity.weighted))
+            learn.cdf(files[j], known.mz = known.table[, 6], tol = mz.tol, min.run = min.run, min.pres = min.pres, match.tol.ppm = match.tol.ppm, baseline.correct = baseline.correct, ridge.smoother.window = ridge.smoother.window, smoother.window = smoother.window, pos.confidence = pos.confidence, neg.confidence = neg.confidence, max.ftrs.to.use = max.ftrs.to.use, do.grp.reduce = do.grp.reduce, remove.bottom.ftrs = remove.bottom.ftrs, max.fpr = max.fpr, min.tpr = min.tpr, intensity.weighted = intensity.weighted)
+        },
+        make.features = function(this.prof) {
+            # learn.cdf() returns one table for each pair of thresholds, and the first one is used
+            if (is.list(this.prof)) this.prof <- this.prof[[1]]
+            # sigma.ratio.lim is not handed over, as in the original package: its default c(0.1, 10) applies
+            prof.to.features(this.prof, min.bw = min.bw, max.bw = max.bw, sd.cut = sd.cut, shape.model = shape.model, estim.method = peak.estim.method, do.plot = FALSE, component.eliminate = component.eliminate, power = moment.power)
+        })
 
-    clusterEvalQ(cl, library(apLCMS))
+    # 4. Load the peak tables. Files that could not be processed were moved away and are left out.
+    kept <- files %in% dir()
+    files <- files[kept]
+    features <- lapply(feature.files[kept], load_object, "this.feature")
 
-    features <- foreach(i = 1:length(files)) %dopar% {
-        this.name <- paste(strsplit(tolower(files[i]), "\\.")[[1]][1], suf, min.bw, max.bw, ".feature", sep = "_")
-        all.files <- dir()
-        do.exist <- all.files[which(all.files == this.name)]
-
-        if (length(do.exist) == 0) {
-            this.feature <- NA
-            that.name <- paste(strsplit(tolower(files[i]), "\\.")[[1]][1], suf.prof, ".profile", sep = "_")
-            all.files <- dir()
-            that.exist <- all.files[which(all.files == that.name)]
-
-            processable <- "goodgood"
-            if (length(that.exist) == 0) {
-                # 3. If profile cache does not exist, run either ML-based learn.cdf() or conventional proc.cdf()
-                if (use.learn) {
-                    message(c(i, "  ", that.name, "  ", as.vector(system.time(processable <- try(this.prof <- learn.cdf(files[i], known.mz = known.table[, 6], tol = mz.tol, min.run = min.run, min.pres = min.pres, match.tol.ppm = match.tol.ppm, baseline.correct = baseline.correct, ridge.smoother.window = ridge.smoother.window, smoother.window = smoother.window, pos.confidence = pos.confidence, neg.confidence = neg.confidence, max.ftrs.to.use = max.ftrs.to.use, do.grp.reduce = do.grp.reduce, remove.bottom.ftrs = remove.bottom.ftrs, max.fpr = max.fpr, min.tpr = min.tpr, intensity.weighted = intensity.weighted))[1]))[1]))
-                } else {
-                    message(c(i, "  ", that.name, "  ", as.vector(system.time(processable <- try(this.prof <- proc.cdf(files[i], min.pres = min.pres, min.run = min.run, tol = mz.tol, baseline.correct = baseline.correct, do.plot = FALSE, intensity.weighted = intensity.weighted))[1]))[1]))
-                }
-                if (substr(processable[1], 1, 5) == "Error") {
-                    file.copy(from = files[i], to = "error_files")
-                    file.remove(files[i])
-                } else {
-                    save(this.prof, file = that.name)
-                }
-            } else {
-                message(paste(i, "  loading: ", that.name))
-                load(that.name)
-            }
-
-            if (substr(processable[1], 1, 5) != "Error") {
-                # 4. Convert processed profiles to feature lists and cache as .feature
-                processable.2 <- "goodgood"
-                message(c(i, "  ", this.name, "  ", as.vector(system.time(processable.2 <- try(this.feature <- prof.to.features(this.prof[[1]], min.bw = min.bw, max.bw = max.bw, sd.cut = sd.cut, shape.model = shape.model, estim.method = peak.estim.method, do.plot = FALSE, component.eliminate = component.eliminate, power = moment.power))))[1]))
-
-                if (substr(processable.2, 1, 5) == "Error") {
-                    file.copy(from = files[i], to = "error_files")
-                    file.remove(files[i])
-                    this.feature <- NA
-                } else {
-                    save(this.feature, file = this.name)
-                }
-            }
-        } else {
-            message(paste(i, "  loading: ", this.name))
-            load(this.name)
-        }
-        this.feature
-    }
-    parallel::stopCluster(cl)
-
-    all.files <- dir()
-    sel <- which(files %in% all.files)
-    files <- files[sel]
-    features <- features[sel]
-
-
-    ###############################################################################################
-    # 5. Across-profile time correction (adjust.time) with automatic fallback for making tolerances from match.tol.ppm
+    # 5. Correct the retention times across files
     message("****************************** time correction ***************************************")
     suf <- paste(suf, align.mz.tol, align.chr.tol, subs[1], subs[length(subs)], sep = "_")
-    this.name <- paste("time_correct_done_", suf, ".bin", sep = "")
+    used.mz.tol <- if (is.na(align.mz.tol)) 2 * match.tol.ppm * 1e-6 else align.mz.tol
+    f2 <- load_or_compute(paste("time_correct_done_", suf, ".bin", sep = ""), "f2",
+        adjust.time(features, mz.tol = used.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes))
 
-    all.files <- dir()
-    is.done <- all.files[which(all.files == this.name)]
-
-    if (length(is.done) == 0) {
-        cl <- parallel::makeCluster(n.nodes)
-        registerDoParallel(cl)
-
-        clusterEvalQ(cl, library(apLCMS))
-
-        if (is.na(align.mz.tol)) align.mz.tol = 2 * match.tol.ppm * 1e-6
-        message(c("***** correcting time, CPU time (seconds) ", as.vector(system.time(f2 <- adjust.time(features, mz.tol = align.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff)))[1]))
-        save(f2, file = this.name)
-        parallel::stopCluster(cl)
-    } else {
-        load(this.name)
-    }
-    gc()
-
-    ###############################################################################################
-    # 6. Align features across profiles (feature.align) using given/auto tolerances; cache
+    # 6. Align the peaks of all files into one feature table
     message("****************************  aligning features **************************************")
     suf <- paste(suf, min.exp, sep = "_")
-    this.name <- paste("aligned_done_", suf, ".bin", sep = "")
-    all.files <- dir()
-    is.done <- all.files[which(all.files == this.name)]
-    if (length(is.done) == 0) {
+    aligned <- load_or_compute(paste("aligned_done_", suf, ".bin", sep = ""), "aligned",
+        feature.align(f2, min.exp = min.exp, mz.tol = used.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes))
 
-        if (is.na(align.mz.tol)) align.mz.tol = 2 * match.tol.ppm * 1e-6
-        message(c("***** aligning features, CPU time (seconds): ", as.vector(system.time(aligned <- feature.align(f2, min.exp = min.exp, mz.tol = align.mz.tol, chr.tol = align.chr.tol, find.tol.max.d = 10 * mz.tol, max.align.mz.diff = max.align.mz.diff)))[1]))
-        save(aligned, file = this.name)
-
-    } else {
-        load(this.name)
-    }
-    gc()
-
-    ###############################################################################################
-    # 7. Pair aligned features to known table using ppm and RT criteria; construct merged seed table for recovery
+    # 7. Pair the aligned features with the known table, and add the known features that were not found
     message("merging to known peak table")
     if (is.na(match.tol.ppm)) match.tol.ppm <- aligned$mz.tol * 1e6
+    merged <- add_unmatched_known(aligned, known.table, pair_with_known(aligned$aligned.ftrs, known.table, match.tol.ppm, max.time.diff = aligned$chr.tol / 2))
+    aligned.ftrs <- merged$aligned.ftrs
+    pk.times <- merged$pk.times
+    new.known.pairing <- merged$new.known.pairing
 
-    mass.d2 <- mass.match(aligned$aligned.ftrs[, 1], known.table[, 6], match.tol.ppm)
-    mass.matched.pos <- which(mass.d2 > 0)
-
-    known.assigned <- rep(0, nrow(known.table))
-    new.assigned <- rep(0, nrow(aligned$aligned.ftrs))
-    new.known.pairing <- matrix(0, ncol = 2, nrow = 1)
-
-    for (i in mass.matched.pos) {
-        if (new.assigned[i] == 0) {
-            # 8. Grow candidate sets around initial ppm hit and produce one-to-one RT match under threshold
-            old.sel.new <- i
-            this.mz.thres <- aligned$aligned.ftrs[i, 1] * match.tol.ppm / 1e6
-            sel.known <- which(abs(known.table[, 6] - aligned$aligned.ftrs[i, 1]) < this.mz.thres)
-            sel.new <- NULL
-            for (m in 1:length(sel.known)) sel.new <- c(sel.new, which(abs(aligned$aligned.ftrs[, 1] - known.table[sel.known[m], 6]) < this.mz.thres))
-            sel.known <- unique(sel.known)
-            sel.new <- unique(sel.new)
-
-            while (length(sel.new) > length(old.sel.new)) {
-                old.sel.new <- sel.new
-                sel.known <- NULL
-                for (m in 1:length(sel.new)) sel.known <- c(sel.known, which(abs(known.table[, 6] - aligned$aligned.ftrs[sel.new[m], 1]) < this.mz.thres))
-                sel.new <- NULL
-                for (m in 1:length(sel.known)) sel.new <- c(sel.new, which(abs(aligned$aligned.ftrs[, 1] - known.table[sel.known[m], 6]) < this.mz.thres))
-                sel.known <- unique(sel.known)
-                sel.new <- unique(sel.new)
-            }
-
-            time.matched <- mass.matched <- matrix(0, ncol = length(sel.new), nrow = length(sel.known))
-
-            for (k in 1:length(sel.known)) {            
-                time.matched[k, ] <- abs(aligned$aligned.ftrs[sel.new, 2] - known.table[sel.known[k], 11])
-                mass.matched[k, ] <- abs(known.table[sel.known[k], 6] - aligned$aligned.ftrs[sel.new, 1])
-            }
-            mass.matched <- 1 * (mass.matched / median(known.table[sel.known, 6]) <= match.tol.ppm * 1e-6)
-            time.matched[mass.matched == 0] <- 1e10
-
-
-            time.matched[is.na(time.matched)] <- aligned$chr.tol / 2
-            both.matched <- find.match(time.matched, unacceptable = aligned$chr.tol / 2)
-
-            for (m in 1:length(sel.new)) {
-                k <- which(both.matched[, m] == 1)
-                if (length(k) == 1) {
-                    if (known.assigned[sel.known[k]] == 0) {
-                        new.assigned[sel.new[m]] <- 1
-                        known.assigned[sel.known[k]] <- 1
-                        new.known.pairing <- rbind(new.known.pairing, c(sel.new[m], sel.known[k]))
-                    }
-                }
-            }
-        }
-    }
-    colnames(new.known.pairing) <- c("new", "known")
-    new.known.pairing <- new.known.pairing[-1, ]
-
-    to.add.ftrs <- matrix(0, ncol = ncol(aligned$aligned.ftrs), nrow = nrow(known.table) - nrow(new.known.pairing))
-    to.add.times <- matrix(NA, ncol = ncol(aligned$aligned.ftrs), nrow = nrow(known.table) - nrow(new.known.pairing))
-    sel <- 1:nrow(known.table)
-    sel <- sel[-(new.known.pairing[, 2])]
-
-    to.add.ftrs[, 1] <- to.add.times[, 1] <- known.table[sel, 6]
-    to.add.ftrs[, 2] <- to.add.times[, 2] <- known.table[sel, 11]
-    to.add.ftrs[, 3] <- to.add.times[, 3] <- known.table[sel, 9]
-    to.add.ftrs[, 4] <- to.add.times[, 4] <- known.table[sel, 10]
-
-    aligned.ftrs <- rbind(aligned$aligned.ftrs, to.add.ftrs)
-    pk.times <- rbind(aligned$pk.times, to.add.times)
-    new.known.pairing <- rbind(new.known.pairing, cbind(1:nrow(to.add.ftrs) + nrow(aligned$aligned.ftrs), sel))
-    gc()
-
-
-    ###############################################################################################
-    # 9. Weak-signal recovery at the raw file level; cache per-file recovery objects
+    # 8. Search the raw data of each file for features that were missed in that file
     message("**************************** recovering weaker signals *******************************")
     suf <- paste(suf, recover.mz.range, recover.chr.range, use.observed.range, match.tol.ppm, new.feature.min.count, recover.min.count, sep = "_")
-
-    cl <- parallel::makeCluster(n.nodes)
-    registerDoParallel(cl)
-
-    clusterEvalQ(cl, library(apLCMS))
-
-    foreach(i = 1:length(files)) %dopar% {
-        this.name <- paste(strsplit(tolower(files[i]), "\\.")[[1]][1], suf, "semi_sup.recover", sep = "_")
-        all.files <- dir()
-        do.exist <- all.files[which(all.files == this.name)]
-
-        if (length(do.exist) == 0) {
-            this.recovered <- recover.weaker(filename = files[i], loc = i, aligned.ftrs = aligned.ftrs, pk.times = pk.times, align.mz.tol = aligned$mz.tol, align.chr.tol = aligned$chr.tol, this.f1 = features[[i]], this.f2 = f2[[i]], mz.range = recover.mz.range, chr.range = recover.chr.range, use.observed.range = use.observed.range, orig.tol = mz.tol, min.bw = min.bw, max.bw = max.bw, bandwidth = .5, recover.min.count = recover.min.count)
-            save(this.recovered, file = this.name)
-        }
-    }
-    parallel::stopCluster(cl)
+    recover.files <- cache_name(files, suf, "semi_sup.recover")
+    recovered <- recover_files(files, recover.files, aligned.ftrs, pk.times, features, f2, n.nodes,
+        align.mz.tol = aligned$mz.tol, align.chr.tol = aligned$chr.tol, mz.range = recover.mz.range, chr.range = recover.chr.range, use.observed.range = use.observed.range, orig.tol = mz.tol, min.bw = min.bw, max.bw = max.bw, bandwidth = .5, recover.min.count = recover.min.count)
 
     new.aligned <- aligned
     new.aligned$orig.known.table <- known.table
 
-    # 10. Load recovery outputs and inject recovered intensities/times back into alignment containers
+    # 9. Load recovery outputs and inject recovered intensities/times back into alignment containers
     for (i in 1:length(files)) {
-        this.name <- paste(strsplit(tolower(files[i]), "\\.")[[1]][1], suf, "semi_sup.recover", sep = "_")
-        load(this.name)
+        this.recovered <- recovered[[i]]
         aligned.ftrs[, i + 4] <- this.recovered$this.ftrs
         pk.times[, i + 4] <- this.recovered$this.times
         new.aligned$features[[i]] <- this.recovered$this.f1
         new.aligned$f2[[i]] <- this.recovered$this.f2
     }
 
-    # 11. Use average RT across files to fill empty medians; finalize aligned objects
+    # 10. Use average RT across files to fill empty medians; finalize aligned objects
     new.pk.times <- apply(pk.times[, -1:-4], 1, mean, na.rm = T)
     pk.times[is.na(pk.times[, 2]), 2] <- new.pk.times[is.na(pk.times[, 2])]
     aligned.ftrs[, 2] <- pk.times[, 2]
@@ -309,7 +150,7 @@ semi.sup.learn <- function(folder, file.pattern = ".cdf", known.table = NA, n.no
 
 
     ################## updating known.table ############
-    # 12. Update known table rows for matched features; add new entries for sufficiently recurrent newly detected features
+    # 11. Update known table rows for matched features; add new entries for sufficiently recurrent newly detected features
     ### notice aligned.ftrs contains all features from the known table and new data
 
     known.2 <- known.table
@@ -334,8 +175,7 @@ semi.sup.learn <- function(folder, file.pattern = ".cdf", known.table = NA, n.no
         }
     }
 
-    #################################################################################################
-    # 13. Filter final aligned outputs by min.exp presence threshold; align bookkeeping pairings accordingly
+    # 12. Filter final aligned outputs by min.exp presence threshold; align bookkeeping pairings accordingly
     sel <- which(num.exp.found >= min.exp)
     new.aligned$aligned.ftrs <- new.aligned$aligned.ftrs[sel, ]
     new.aligned$pk.times <- new.aligned$pk.times[sel, ]
@@ -346,7 +186,7 @@ semi.sup.learn <- function(folder, file.pattern = ".cdf", known.table = NA, n.no
     new.known.pairing <- new.known.pairing[sel, ]
     new.known.pairing[, 1] <- 1:nrow(new.known.pairing)
 
-    # 14. Return final object with before/after recovery alignments and updated known table
+    # 13. Return final object with before/after recovery alignments and updated known table
     rec <- new("list")
     colnames(aligned$aligned.ftrs) <- colnames(aligned$pk.times) <- colnames(new.aligned$aligned.ftrs) <- colnames(new.aligned$pk.times) <- c("mz", "time", "mz.min", "mz.max", files)
     rec$features <- new.aligned$features

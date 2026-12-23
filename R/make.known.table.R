@@ -11,7 +11,7 @@
 #'
 #' @references Yu T, Park Y, Li S, Jones DP (2013) Hybrid feature detection and information accumulation using high-resolution LC-MS metabolomics data. J. Proteome Res. 12(3):1419-27.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso metabolite.table, adduct.table, semi.sup
 #'
@@ -20,7 +20,7 @@
 #' data(adduct.table)
 #' known.table.example<-make.known.table(metabolite.table[1001:1020,], adduct.table[1:4,])
 #'
-#' @keywords models
+#' @export make.known.table
 make.known.table <- function(metabolite.table, adduct.table, ion.mode = "+") {
     # 1. Sort metabolites by neutral mass
     metabolite.table <- metabolite.table[order(metabolite.table[, 4]), ]

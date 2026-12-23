@@ -18,21 +18,20 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @export EIC.plot.learn
 EIC.plot.learn <- function(aligned, rows = NA, colors = NA, transform = "none", subset = NA, tol = 2.5e-5, ridge.smoother.window = 50, baseline.correct = 0, max.spline.time.points = 1000) {
         # 1. Validate that requested transformation is allowed
         if (!(transform %in% c("none", "log", "sqrt", "cuberoot"))) {
             # 2. Inform user when transformation is invalid
             message("Invalid transformation. It has to be from: none, log, sqrt, and cuberoot")
             # 3. Exit the function early on invalid input
-            break;
+            return(invisible(NULL))
         }
         # 4. Proceed only when rows are specified
         if (!is.na(rows[1])) {
             # 5. Load spline functions for time adjustment
-            library(splines)
             # 6. Count number of experiments in the aligned object
             num.exp <- nrow(summary(aligned$features))
             # 7. Default to using all profiles if subset not provided
@@ -49,7 +48,7 @@ EIC.plot.learn <- function(aligned, rows = NA, colors = NA, transform = "none", 
             # 12. Loop through selected profiles
             for (i in subset) {
                 # 13. Load raw profile for this experiment
-                load(rawprof.names[i])
+                raw.prof <- load_object(rawprof.names[i], "raw.prof")
                 # 14. Extract unique retention times and sort them
                 times <- unique(raw.prof$labels)
                 times <- times[order(times)]
@@ -102,7 +101,7 @@ EIC.plot.learn <- function(aligned, rows = NA, colors = NA, transform = "none", 
                     # 34. Skip profiles with zero intensity
                     if (this.intensi[i] != 0) {
                         # 35. Load raw profile data for this experiment
-                        load(rawprof.names[i])
+                        raw.prof <- load_object(rawprof.names[i], "raw.prof")
                         # 36. Obtain and sort unique time points
                         times <- unique(raw.prof$labels)
                         times <- times[order(times)]

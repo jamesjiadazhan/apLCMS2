@@ -12,13 +12,13 @@
 #'
 #' @return The tolerance level is returned.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @examples
 #' data(prof)
 #' find.tol(prof[[1]][,1])
 #'
-#' @keywords models
+#' @export find.tol
 find.tol <- function(a, uppermost = 1e-4, aver.bin.size = 4000, min.bins = 50, max.bins = 200) {
     # 1. Sort m/z values to compute adjacent differences
     a <- a[order(a)]
@@ -39,10 +39,8 @@ find.tol <- function(a, uppermost = 1e-4, aver.bin.size = 4000, min.bins = 50, m
 
     # 9. Use tail of distribution for exponential fit
     to.use <- da[da > max(da) / 4] - max(da) / 4
-    # 10. Load MASS for maximum likelihood fitting
-    library(MASS)
-    # 11. Estimate rate of exponential component
-    this.rate <- fitdistr(to.use, "exponential")$estimate
+    # 10. The maximum likelihood rate of the exponential component is 1 / mean
+    this.rate <- 1 / mean(to.use)
     # 12. Compute exponential density
     exp.y <- dexp(x, rate = this.rate)
     # 13. Scale exponential to match tail area

@@ -10,9 +10,9 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 rm.ridge <- function(x, y2, bw) {
     # 1. Identify low-intensity points as baseline candidates
     sel <- which(y2 < quantile(y2, 0.75))

@@ -20,9 +20,9 @@
 #'   \item{chr.tol}{ The elution time tolerance level.}
 #'   \item{comp2 }{A matrix with six columns. Every row corrsponds to a peak in one of the spectrum. The columns are: m/z, elution time, spread, signal strength, spectrum label, and peak group label. The rows are ordered by the median m/z of each peak group, and with each peak group the rows are ordered by the elution time.}
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 find.tol.time <- function(mz, chr, lab, num.exp, mz.tol = 2e-5, chr.tol = NA, aver.bin.size = 200, min.bins = 50, max.bins = 100, max.mz.diff = 0.01, max.num.segments = 10000) {
     # 1. Determine order of m/z values
     o <- order(mz)
@@ -42,18 +42,10 @@ find.tol.time <- function(mz, chr, lab, num.exp, mz.tol = 2e-5, chr.tol = NA, av
     breaks <- c(0, which((mz[2:l] - mz[1:(l - 1)]) > min(max.mz.diff, mz.tol * ((mz[2:l] + mz[1:(l - 1)]) / 2))), l)
 
     # 8. Within each m/z segment, order peaks by retention time
-    for (i in 2:length(breaks)) {
-        # 9. Order retention times within current segment
-        this.o <- order(chr[(breaks[i - 1] + 1):breaks[i]])
-        # 10. Adjust indices to global positions
-        this.o <- this.o + breaks[i - 1]
-        # 11. Reorder m/z values within segment
-        mz[(breaks[i - 1] + 1):breaks[i]] <- mz[this.o]
-        # 12. Reorder retention times within segment
-        chr[(breaks[i - 1] + 1):breaks[i]] <- chr[this.o]
-        # 13. Reorder labels within segment
-        lab[(breaks[i - 1] + 1):breaks[i]] <- lab[this.o]
-    }
+    o <- order(rep(1:(length(breaks) - 1), diff(breaks)), chr)
+    mz <- mz[o]
+    chr <- chr[o]
+    lab <- lab[o]
 
     # 14. Remove sentinel values at ends of break vector
     breaks <- breaks[c(-1, -length(breaks))]
@@ -139,12 +131,8 @@ find.tol.time <- function(mz, chr, lab, num.exp, mz.tol = 2e-5, chr.tol = NA, av
     # 47. Sort combined breakpoints
     all.breaks <- all.breaks[order(all.breaks)]
 
-    # 48. Initialize group labels for each peak
-    grps <- 1:length(mz)
-    # 49. Assign group numbers based on breakpoints
-    for (i in 2:length(all.breaks)) {
-        grps[(all.breaks[i - 1] + 1):all.breaks[i]] <- i
-    }
+    # 48. Number the groups between breakpoints (starting from 2)
+    grps <- rep(2:length(all.breaks), diff(all.breaks))
 
     # 50. Prepare result with reordered data and tolerance
     to.return <- list(mz = mz, chr = chr, lab = lab, grps = grps, chr.tol = chr.tol, mz.tol = mz.tol)

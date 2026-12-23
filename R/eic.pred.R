@@ -30,18 +30,14 @@
 #'
 #' @references Bioinformatics. 30(20): 2941-2948.
 #'
-#' @author Tianwei Yu <tianwei.yu@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso semi.sup.learn, eic.qual, eic.disect
 #'
-#' @keywords models
+#' @keywords internal
 eic.pred <- function(eic.rec, known.mz, mass.matched = NA, to.use = 10, do.plot = FALSE, match.tol.ppm = 5, do.grp.reduce = TRUE, remove.bottom = 5, max.fpr = 0.3, min.tpr = 0.8) {
-    # 1. Load required ML libraries for feature ranking, model fitting, and ROC utilities
-    library(randomForest)
-    library(e1071)
-    library(ROCS)
-    library(gbm)
-    library(ROCR)
+    # 1. Only this route needs machine learning packages, so they are optional
+    need_packages(c("randomForest", "e1071", "gbm", "ROCR", "ROCS"), "peak selection by machine learning")
 
     # 2. Optionally reduce groups of correlated/duplicated features by keeping top-AUC representative per group
     if (do.grp.reduce) {
@@ -96,9 +92,9 @@ eic.pred <- function(eic.rec, known.mz, mass.matched = NA, to.use = 10, do.plot 
     d <- new("list")
 
     # 8. Rank features by importance using AdaBoost and RandomForest
-    l <- gbm(y.1 ~ ., data = dat.1, distribution = "adaboost", n.trees = 500)
+    l <- gbm::gbm(y.1 ~ ., data = dat.1, distribution = "adaboost", n.trees = 500)
     d[[1]] <- summary(l, plotit = F)
-    b <- randomForest(X.1, as.factor(y.1))
+    b <- randomForest::randomForest(X.1, as.factor(y.1))
     d[[2]] <- b$importance
     d[[2]] <- data.frame(rownames(d[[2]]), d[[2]])
     d[[2]] <- d[[2]][order(-d[[2]][, 2]), ]
@@ -132,18 +128,16 @@ eic.pred <- function(eic.rec, known.mz, mass.matched = NA, to.use = 10, do.plot 
             colnames(dat.2)[1] <- "y.1"
             if (to.use == 1) colnames(dat.2)[2] <- "X.1"
 
-            l <- gbm(y.1 ~ ., data = dat.1, distribution = "adaboost", n.trees = 500)
+            l <- gbm::gbm(y.1 ~ ., data = dat.1, distribution = "adaboost", n.trees = 500)
             f <- l$fit
             f <- 1 * (f > median(f))
 
             z <- l$fit
-            r <- rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r <- ROCS::rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 1] <- r$fcauc
             z2 <- predict(l, newdata = dat.2, n.trees = 500)
-            r2 <- rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r2 <- ROCS::rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 2] <- r2$fcauc
-            pred <- prediction(z2, y.2)
-            perf <- performance(pred, "tpr", "fpr")
 
             # 		message("logtistic regression")
             l <- glm(y.1 ~ ., family = binomial, data = dat.1)
@@ -151,45 +145,39 @@ eic.pred <- function(eic.rec, known.mz, mass.matched = NA, to.use = 10, do.plot 
             f <- 1 * (f > median(f))
             # 		print(table(y.1, f))
             z <- l$fitted
-            r <- rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r <- ROCS::rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 3] <- r$fcauc
             z2 <- predict(l, newdata = dat.2)
-            r2 <- rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r2 <- ROCS::rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 4] <- r2$fcauc
-            pred <- prediction(z2, y.2)
-            perf <- performance(pred, "tpr", "fpr")
 
 
             # 		message("svm")
-            l <- svm(y.1 ~ ., data = dat.1, kernel = "radial")
+            l <- e1071::svm(y.1 ~ ., data = dat.1, kernel = "radial")
             f <- as.numeric(l$fitted)
             f <- 1 * (f > median(f))
             # 		print(table(y.1, f))
             z <- l$fitted
-            r <- rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r <- ROCS::rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 5] <- r$fcauc
             z2 <- predict(l, newdata = dat.2)
-            r2 <- rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r2 <- ROCS::rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 6] <- r2$fcauc
-            pred <- prediction(z2, y.2)
-            perf <- performance(pred, "tpr", "fpr")
 
 
             if (to.use == 1) {
                 X.1 <- matrix(X.1, ncol = 1)
                 colnames(X.1) <- "X.1"
             }
-            l <- randomForest(X.1, as.factor(y.1))
+            l <- randomForest::randomForest(X.1, as.factor(y.1))
             f <- l$predicted
 
             z <- l$votes[, 2]
-            r <- rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r <- ROCS::rocs.x(z[y.1 == 0], z[y.1 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 7] <- r$fcauc
             z2 <- predict(l, newdata = dat.2, type = "prob")[, 2]
-            r2 <- rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+            r2 <- ROCS::rocs.x(z2[y.2 == 0], z2[y.2 == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
             rrr[k, 8] <- r2$fcauc
-            pred <- prediction(z2, y.2)
-            perf <- performance(pred, "tpr", "fpr")
         }
 
 
@@ -237,16 +225,16 @@ eic.pred <- function(eic.rec, known.mz, mass.matched = NA, to.use = 10, do.plot 
     colnames(dat.2)[1] <- "y.1"
 
     if (perf.column == 2) {
-        l <- gbm(y.1 ~ ., data = dat.1, distribution = "adaboost", n.trees = 500)
+        l <- gbm::gbm(y.1 ~ ., data = dat.1, distribution = "adaboost", n.trees = 500)
         z2 <- predict(l, newdata = dat.2, n.trees = 500)
     } else if (perf.column == 4) {
         l <- glm(y.1 ~ ., family = binomial, data = dat.1)
         z2 <- predict(l, newdata = dat.2)
     } else if (perf.column == 6) {
-        l <- svm(y.1 ~ ., data = dat.1, kernel = "radial")
+        l <- e1071::svm(y.1 ~ ., data = dat.1, kernel = "radial")
         z2 <- predict(l, newdata = dat.2)
     } else if (perf.column == 8) {
-        l <- randomForest(X.1, as.factor(y.1))
+        l <- randomForest::randomForest(X.1, as.factor(y.1))
         z.new <- predict(l, newdata = X.2, type = "prob")[, 2]
         z2 <- rep(0, length(y))
         z2[c(sel.1, sel.0)] <- l$votes[, 2]
@@ -254,7 +242,7 @@ eic.pred <- function(eic.rec, known.mz, mass.matched = NA, to.use = 10, do.plot 
     }
 
     # 13. Build TPR/FPR at each unique score threshold and assign to each EIC
-    r2 <- rocs.x(z2[y == 0], z2[y == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
+    r2 <- ROCS::rocs.x(z2[y == 0], z2[y == 1], FDR.cut = 1, n.perm = 1, do.plot = FALSE)
     zz <- unique(z2)
     zz <- zz[order(zz)]
     if (median(z2[y == 0]) > median(z2[y == 1])) zz <- -zz
@@ -274,9 +262,9 @@ eic.pred <- function(eic.rec, known.mz, mass.matched = NA, to.use = 10, do.plot 
     names(all.d) <- names(all.rec) <- c("adaboost selection", "RF selection")
     if (do.plot) {
 
-        pred <- prediction(z2, y)
-        perf <- performance(pred, "tpr", "fpr")
-        plot(perf)
+        pred <- ROCR::prediction(z2, y)
+        perf <- ROCR::performance(pred, "tpr", "fpr")
+        ROCR::plot(perf)
         boxplot(split(z2, y), main = "split by hmdb match")
         boxplot(split(z2, chosen), main = "split by selection")
     }

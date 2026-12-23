@@ -14,7 +14,6 @@ The data is based on the Metabolomics FieHn Lab's Mass Spectrometry Adduct Calcu
     \item{charge}{The charge state of the ion form.}
   }
 }
-\details{}
 \source{
 http://fiehnlab.ucdavis.edu/staff/kind/Metabolomics/MS-Adduct-Calculator/
 }

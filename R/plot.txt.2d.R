@@ -14,9 +14,9 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @export plot.txt.2d
 plot.txt.2d <- function(rawname, f, mzlim, timelim, lwd = 1) {
     # 1. Read tab-delimited raw LC/MS data
     ex.nc <- read.table(rawname, header = TRUE, sep = "\t")

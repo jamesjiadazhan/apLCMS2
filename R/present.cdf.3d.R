@@ -15,12 +15,13 @@
 #'
 #' @references http://rgl.neoscientists.org/about.shtml
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @examples
 #' data(prof)
 #' present.cdf.3d(prof[[2]],time.lim=c(250,400), mz.lim=c(400,500))
 #'
+#' @export present.cdf.3d
 present.cdf.3d <- function(prof, fill.holes = TRUE, transform = "none", time.lim = NA, mz.lim = NA, box = TRUE, axes = TRUE) {
     # 1. Helper to fill missing intensity values by linear interpolation
     fillholes <- function(times, b) {
@@ -48,10 +49,8 @@ present.cdf.3d <- function(prof, fill.holes = TRUE, transform = "none", time.lim
         return(newb)
     }
 
-    # 11. Load rgl library for 3D plotting
-    library(rgl)
-    # 12. Set initial window size for plot
-    r3dDefaults$windowRect <- c(0, 50, 700, 700)
+    # 11. The interactive 3D plot is the only part of the package that needs rgl
+    need_packages("rgl", "the 3D plot")
     # 13. Start with profile matrix
     a <- prof
 
@@ -146,14 +145,14 @@ present.cdf.3d <- function(prof, fill.holes = TRUE, transform = "none", time.lim
     col <- colorlut[round(sqrt(z) / max(sqrt(z)) * 99) + 1]
 
     # 34. Render 3D surface of spectrum
-    surface3d(times, masses, z, color = col)
+    rgl::surface3d(times, masses, z, color = col)
     # 35. Define default plotting limits if not supplied
     if (is.na(time.lim[1])) time.lim <- range(times)
     if (is.na(mz.lim[1])) mz.lim <- range(masses)
     # 36. Add axes and box decorations as requested
-    decorate3d(aspect = "iso", xlab = "time", ylab = "mz", zlab = "", xlim = time.lim, ylim = mz.lim, box = box, axes = axes)
+    rgl::decorate3d(aspect = "iso", xlab = "time", ylab = "mz", zlab = "", xlim = time.lim, ylim = mz.lim, box = box, axes = axes)
     # 37. Ensure aspect ratio is equal in all directions
-    aspect3d(1, 1, 1)
+    rgl::aspect3d(1, 1, 1)
     # 38. Set initial viewing rotation
-    par3d(userMatrix = rotationMatrix(90 * pi / 180, -2, 1, 1.5))
+    rgl::par3d(userMatrix = rgl::rotationMatrix(90 * pi / 180, -2, 1, 1.5))
 }

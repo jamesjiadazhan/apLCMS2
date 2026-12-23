@@ -24,9 +24,9 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 adaptive.bin <- function(x, min.run, min.pres, tol, baseline.correct, weighted = FALSE) {
     # 1. Extract input vectors for mass, time, and intensity
     masses <- x$masses
@@ -82,7 +82,7 @@ adaptive.bin <- function(x, min.run, min.pres, tol, baseline.correct, weighted =
     # 7. Iterate over mass-density valleys to isolate EIC candidates
     for (i in 1:(length(breaks) - 1)) {
         this.labels <- labels[(breaks[i] + 1):breaks[i + 1]]
-        if (length(unique(this.labels)) >= min.count.run * min.pres) {
+        if (length(this.labels) >= min.count.run * min.pres && length(unique(this.labels)) >= min.count.run * min.pres) {
             # 8. Extract masses and intensities for current slice
             this.masses <- masses[(breaks[i] + 1):breaks[i + 1]]
             this.intensi <- intensi[(breaks[i] + 1):breaks[i + 1]]

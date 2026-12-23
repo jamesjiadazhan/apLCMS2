@@ -5,7 +5,7 @@
 #' @param folder The folder where all CDF files to be processed are located. For example "C:/CDF/this_experiment"
 #' @param file.pattern The pattern in the names of the files to be processed. The default is ".cdf". Other formats supported by mzR package can also be used, e.g. "mzML" etc.
 #' @param known.table A data frame containing the known metabolite ions and previously found features. It contains 18 columns: "chemical_formula": the chemical formula if knonw; "HMDB_ID": HMDB ID if known; "KEGG_compound_ID": KEGG compound ID if known; "neutral.mass": the neutral mass if known: "ion.type": the ion form, such as H+, Na+, ..., if known; "m.z": m/z value, either theoretical for known metabolites, or mean observed value for unknown but previously found features; "Number_profiles_processed": the total number of LC/MS profiles that were used to build this database; "Percent_found": in what percentage was this feature found historically amount all data processed in building this database; "mz_min": the minimum m/z value observed for this feature; "mz_max": the maximum m/z value observed for this feature; "RT_mean": the mean retention time observed for this feature; "RT_sd": the standard deviation of retention time observed for this feature; "RT_min": the minimum retention time observed for this feature; "RT_max": the maximum retention time observed for this feature; "int_mean.log.": the mean log intensity observed for this feature; "int_sd.log.": the standard deviation of log intensity observed for this feature; "int_min.log.": the minimum log intensity observed for this feature; "int_max.log.": the maximum log intensity observed for this feature;
-#' @param n.nodes The number of CPU cores to be used through doSNOW.
+#' @param n.nodes The number of raw files that are processed at the same time. Each one uses a processor core and memory.
 #' @param min.exp If a feature is to be included in the final feature table, it must be present in at least this number of spectra.
 #' @param min.bw The minimum bandwidth in the smoother in prof.to.features(). Please see the help file for prof.to.features() for details.
 #' @param max.bw The maximum bandwidth in the smoother in prof.to.features(). Please see the help file for prof.to.features() for details.
@@ -20,7 +20,6 @@
 #' @param new.feature.min.count The number of profiles a new feature must be present for it to be added to the database.
 #' @param recover.min.count The minimum time point count for a series of point in the EIC for it to be considered a true feature.
 #'
-#' @details
 #'
 #' @return A list is returned:
 #'   \item{features}{ A list object, each component of which being the peak table from a single spectrum.}
@@ -29,47 +28,19 @@
 #'   \item{filled.times}{The target features are filled one by one. This is the retention time table. Notice this table may contain duplicates if some target features are too close. }
 #'   \item{reduced.times}{If the number of target features are big enough (>=100 detected in each profile), retention time correction and peak alignments are conducted to generate this feature table without redundancy. This is the retention time table of the aligned features. }
 #'
-#' @author Tianwei Yu < tianwei.yu@emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso cdf.to.ftrs, proc.cdf, prof.to.feature, adjust.time, feature.align, recover.weaker
 #'
-#' @keywords models
 #' 
 #' @references Bioinformatics. 30(20): 2941-2948. Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @export target.search
 target.search <- function(folder, file.pattern=".cdf", known.table=NA, n.nodes=4, min.exp=2, min.bw=NA, max.bw=NA, subs=NULL, align.mz.tol=2e-5, align.chr.tol=150, max.align.mz.diff=0.01, recover.mz.range=NA, recover.chr.range=NA, use.observed.range=TRUE, match.tol.ppm=5, new.feature.min.count=2, recover.min.count=3) {
     # 1. Internal worker: process one file to recover target features near provided m/z/time seeds
     target.onefile<-function(filename, loc, aligned.ftrs, pk.times, align.mz.tol, align.chr.tol, mz.range=NA, chr.range=NA, use.observed.range=TRUE, orig.tol=1e-5,min.bw=NA,max.bw=NA,bandwidth=.5, recover.min.count=3) {
-        # 2. Internal de-duplication: remove exact duplicate rows (m/z, time, area)
-        duplicate.row.remove<-function(new.table) {
-            # 3. Ensure deterministic ordering before duplicate scan
-            new.table<-new.table[order(new.table[,1], new.table[,2], new.table[,5]),]
-            n<-1
-            m<-2
-            to.remove<-rep(0, nrow(new.table))
-
-            # 4. Walk through rows and mark duplicates with identical m/z, time, and area
-            while(m <= nrow(new.table)) {
-                if(abs(new.table[m,1]-new.table[n,1])<1e-10 & abs(new.table[m,2]-new.table[n,2])<1e-10 & abs(new.table[m,5]-new.table[n,5])<1e-10) {
-                    to.remove[m]<-1
-                    m<-m+1
-                } else {
-                    n<-m
-                    m<-m+1
-                }
-            }
-
-            # 5. Drop rows flagged as duplicates
-            if(sum(to.remove)>0) new.table<-new.table[-which(to.remove==1),]
-            new.table
-        }
-
-        # 6. Load required packages locally inside worker
-        library(splines)
-        library(mzR)
         # 7. Derive search ranges when not provided by user: relative in m/z, absolute in time
         if(is.na(mz.range)) mz.range<-1.5*align.mz.tol
         if(is.na(chr.range)) chr.range<-align.chr.tol/2
@@ -321,24 +292,16 @@ target.search <- function(folder, file.pattern=".cdf", known.table=NA, n.nodes=4
         to.return$this.mz<-this.mz
         to.return$this.ftrs<-this.ftrs
         to.return$this.times<-this.times
-        if(!is.null(nrow(this.f1))) this.f1<-duplicate.row.remove(this.f1)
+        if(!is.null(nrow(this.f1))) this.f1<-remove_duplicate_peaks(this.f1)
         to.return$this.f1<-this.f1
 
         return(to.return)
     }
 
     # 32. Load packages; switch to target folder and enumerate files to process
-    library(mzR)
-    library(doParallel)
     setwd(folder)
+    files <- list_raw_files(file.pattern, subs)
 
-    files<-dir(pattern=file.pattern, ignore.case = TRUE)
-    files<-files[order(files)]
-    if(!is.null(subs)) {
-        if(!is.na(subs[1])) files<-files[subs]
-    }
-
-    ###############################################################################################
     message("Making target peak table")
 
     # 33. Initialize aligned feature and time matrices using known.table seeds (mz/time/range)
@@ -350,86 +313,47 @@ target.search <- function(folder, file.pattern=".cdf", known.table=NA, n.nodes=4
     aligned.ftrs[,3]<-pk.times[,3]<-known.table[, 9]
     aligned.ftrs[,4]<-pk.times[,4]<-known.table[, 10]
 
-    ###############################################################################################
     message("**************************** recovering target signals *******************************")
     # 34. Construct file-specific suffix for cache file names to avoid recomputation
     suf<-paste("recover", recover.mz.range, recover.chr.range, use.observed.range,match.tol.ppm,new.feature.min.count,recover.min.count,nrow(aligned.ftrs), sep="_")
 
 
     # 35. Launch parallel workers and recover target signals in each raw file; cache outputs per file
-    cl <- parallel::makeCluster(n.nodes)
-    registerDoParallel(cl)
-    clusterEvalQ(cl, library(apLCMS))
+    recover.files <- cache_name(files, suf, "targeted.recover")
+    run_parallel(which(!(recover.files %in% dir())), function(i) {
+        this.recovered <- target.onefile(filename = files[i], loc = i, aligned.ftrs = aligned.ftrs, pk.times = pk.times, align.mz.tol = align.mz.tol, align.chr.tol = align.chr.tol, mz.range = recover.mz.range, chr.range = recover.chr.range, use.observed.range = use.observed.range, orig.tol = align.mz.tol, min.bw = min.bw, max.bw = max.bw, bandwidth = .5, recover.min.count = recover.min.count)
+        save(this.recovered, file = recover.files[i])
+        TRUE
+    }, n.nodes, progress = "files")
 
-    foreach(i=1:length(files)) %dopar% {
-        this.name<-paste(strsplit(tolower(files[i]),"\\.")[[1]][1],suf,"targeted.recover",sep="_")
-        all.files<-dir()
-        do.exist<-all.files[which(all.files == this.name)]
-
-        if(length(do.exist)==0) {
-            this.recovered<-target.onefile(filename=files[i], loc=i, aligned.ftrs=aligned.ftrs, pk.times=pk.times, align.mz.tol=align.mz.tol, align.chr.tol=align.chr.tol, mz.range=recover.mz.range, chr.range=recover.chr.range, use.observed.range=use.observed.range, orig.tol=align.mz.tol, min.bw=min.bw, max.bw=max.bw, bandwidth=.5, recover.min.count=recover.min.count)
-            save(this.recovered, file=this.name)
-            gc()
-        }
-    }
-    parallel::stopCluster(cl)
-
-    ##############################################################################################
     message("loading feature tables after target search")
     # 36. Load cached recovery results and populate aligned tables
     features.recov<-new("list")
 
     for(i in 1:length(files)) {
-        this.name<-paste(strsplit(tolower(files[i]),"\\.")[[1]][1],suf,"targeted.recover",sep="_")
-        load(this.name)
+        this.recovered <- load_object(recover.files[i], "this.recovered")
         aligned.ftrs[,i+4]<-this.recovered$this.ftrs
         pk.times[,i+4]<-this.recovered$this.times
         features.recov[[i]]<-this.recovered$this.f1
         gc()
     }
 
-    ##############################################################################################
 
     # 37. If enough target peaks are found per file, perform RT correction and alignment to remove redundancy
     if(min(unlist(lapply(features.recov, nrow))) >= 100) {
         message("****************************** time correction *************************")
         suf<-paste(suf,"round 2",sep="_")
-        this.name<-paste("time_correct_done_",suf,".bin",sep="")
+        # 38. Adjust times across files using estimated (or provided) tolerances
+        f2.recov <- load_or_compute(paste("time_correct_done_", suf, ".bin", sep = ""), "f2.recov",
+            adjust.time(features.recov, mz.tol = align.mz.tol, chr.tol = align.chr.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes))
 
-        all.files<-dir()
-        is.done<-all.files[which(all.files == this.name)]
-
-        if(length(is.done)==0) {
-            cl <- parallel::makeCluster(n.nodes)
-            registerDoParallel(cl)
-            clusterEvalQ(cl, library(apLCMS))
-
-            # 38. Adjust times across files using estimated (or provided) tolerances
-            message(c("***** correcting time, CPU time (seconds) ",as.vector(system.time(f2.recov<-adjust.time(features.recov, mz.tol=align.mz.tol, chr.tol=align.chr.tol, find.tol.max.d=10*mz.tol, max.align.mz.diff=max.align.mz.diff)))[1]))
-            save(f2.recov,file=this.name)
-            parallel::stopCluster(cl)
-
-        }else {
-            load(this.name)
-        }
-        gc()
-        ###############################################################################################
+        # 39. Align features across files to consolidate duplicates based on m/z and RT
         message("**************************** aligning features *************************")
-        suf<-paste(suf,min.exp,sep="_")
-        this.name<-paste("aligned_done_",suf,".bin",sep="")
-        all.files<-dir()
-        is.done<-all.files[which(all.files == this.name)]
-        if(length(is.done)==0) {
-            # 39. Align features across files to consolidate duplicates based on m/z and RT
-            message(c("***** aligning features, CPU time (seconds): ", as.vector(system.time(aligned.recov<-feature.align(f2.recov, min.exp=min.exp,mz.tol=align.mz.tol,chr.tol=align.chr.tol, find.tol.max.d=10*mz.tol, max.align.mz.diff=max.align.mz.diff)))[1]))
-            save(aligned.recov,file=this.name)
-        }else {
-            load(this.name)
-        }
-        gc()
+        suf <- paste(suf, min.exp, sep = "_")
+        aligned.recov <- load_or_compute(paste("aligned_done_", suf, ".bin", sep = ""), "aligned.recov",
+            feature.align(f2.recov, min.exp = min.exp, mz.tol = align.mz.tol, chr.tol = align.chr.tol, max.align.mz.diff = max.align.mz.diff, n.nodes = n.nodes))
     }
 
-    #################################################################################################
 
     # 40. Assemble and return final list object containing raw filled tables and optional reduced tables
     rec<-new("list")

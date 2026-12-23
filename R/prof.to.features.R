@@ -21,7 +21,7 @@
 #'
 #' @return A matrix is returned. The columns are: m/z value, retention time, spread (standard deviation of the estimated normal curve), and estimated total signal strength (total area of the estimated normal curve).
 #'
-#' @author Tianwei Yu <tyu8@sph.emory.edu>
+#' @author Tianwei Yu
 #'
 #' @seealso proc.cdf
 #'
@@ -30,8 +30,7 @@
 #' this.feature<-prof.to.features(prof[[1]])
 #' this.feature[1:5,]
 #'
-#' @keywords models
-# 1. Main routine that transforms grouped profile points (EICs) into peak-level features using model-based deconvolution
+#' @export prof.to.features
 prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cut = c(0.1, 100), sigma.ratio.lim = c(0.1, 10), shape.model = "bi-Gaussian", estim.method = "moment", do.plot = TRUE, power = 1, component.eliminate = 0.01, BIC.factor = 2) {
     # 2. Validate options for shape and estimation; abort early on invalid input
     if (sum(shape.model %in% c("bi-Gaussian", "Gaussian")) == 0) {
@@ -129,6 +128,50 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
         return(c(a.new, sigma$sigma.1, sigma$sigma.2, scale))
     }
 
+    # Internal helper: width of the time interval represented by each point
+    quad.width <- function(x) {
+        l <- length(x)
+        if (l == 2) return(rep(x[2] - x[1], 2))
+        c(x[2] - x[1], (x[3:l] - x[1:(l - 2)]) / 2, x[l] - x[l - 1])
+    }
+
+    # Internal helper: height of every component (columns) at every time point (rows).
+    # Left of its center a component uses s1, right of it s2. x is in increasing order.
+    component.heights <- function(x, m, s1, s2, delta, fit, skip.zero = FALSE) {
+        n <- length(m)
+        if (!anyNA(m) && !is.unsorted(m) && !(skip.zero && (anyNA(s1) || anyNA(s2)))) {
+            # centers in order: every column has a single switch from s1 to s2
+            l <- length(x)
+            n.left <- findInterval(m, x, left.open = TRUE)
+            for (i in 1:n) {
+                k <- n.left[i]
+                if (k > 0 && !(skip.zero && s1[i] == 0)) {
+                    sel <- 1:k
+                    fit[sel, i] <- dnorm(x[sel], mean = m[i], sd = s1[i]) * s1[i] * delta[i]
+                }
+                if (k < l && !(skip.zero && s2[i] == 0)) {
+                    sel <- (k + 1):l
+                    fit[sel, i] <- dnorm(x[sel], mean = m[i], sd = s2[i]) * s2[i] * delta[i]
+                }
+            }
+            return(fit)
+        }
+        # centers out of order: go interval by interval, later intervals overwrite earlier ones
+        cuts <- c(-Inf, m, Inf)
+        for (j in 2:length(cuts)) {
+            sel <- which(x >= cuts[j - 1] & x < cuts[j])
+            use.s1 <- which(1:n >= (j - 1))
+            s.to.use <- s2
+            s.to.use[use.s1] <- s1[use.s1]
+            for (i in 1:n) {
+                if (!skip.zero || s.to.use[i] != 0) {
+                    fit[sel, i] <- dnorm(x[sel], mean = m[i], sd = s.to.use[i]) * s.to.use[i] * delta[i]
+                }
+            }
+        }
+        fit
+    }
+
     # 9. Internal helper: moment-based estimator for a single bi-Gaussian curve
     bigauss.esti <- function(x, y, power = 1, do.plot = FALSE, truth = NA, sigma.ratio.lim = c(0.3, 3)) {
         sel <- which(y > 1e-10)
@@ -151,19 +194,22 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
 
             # 11. Numerical quadrature weights (approximate) for integrals
             l <- length(x)
-            min.d <- min(diff(x))
-            dx <- c(x[2] - x[1], (x[3:l] - x[1:(l - 2)]) / 2, x[l] - x[l - 1])
-            if (l == 2) dx = rep(diff(x), 2)
+            min.d <- min(x[-1] - x[-l])
+            dx <- quad.width(x)
             dx[dx > 4 * min.d] <- 4 * min.d
 
             # 12. Cumulative integrals to enable fast left/right moment computations at all split points
-            y.cum <- cumsum(y * dx)
-            x.y.cum <- cumsum(y * x * dx)
-            xsqr.y.cum <- cumsum(y * x^2 * dx)
+            y.dx <- y * dx
+            x.y.dx <- y * x * dx
+            xsqr.y.dx <- y * x^2 * dx
+            y.cum <- cumsum(y.dx)
+            x.y.cum <- cumsum(x.y.dx)
+            xsqr.y.cum <- cumsum(xsqr.y.dx)
 
-            y.cum.rev <- cumsum((y * dx)[l:1])[l:1] # reverse cum sum
-            x.y.cum.rev <- cumsum((x * y * dx)[l:1])[l:1]
-            xsqr.y.cum.rev <- cumsum((y * x^2 * dx)[l:1])[l:1]
+            back <- l:1 # reverse cum sum
+            y.cum.rev <- cumsum(y.dx[back])[back]
+            x.y.cum.rev <- cumsum(x.y.dx[back])[back]
+            xsqr.y.cum.rev <- cumsum(xsqr.y.dx[back])[back]
 
             # 13. Candidate split region restricted by allowed sigma ratio range
             sel <- which(y.cum >= sigma.ratio.lim[1] / (sigma.ratio.lim[1] + 1) * y.cum[l])
@@ -182,16 +228,14 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
             if (end <= start) {
                 m <- min(mean(x[start:end]), x[max(which(y.cum.rev > 0))])
             } else {
-                m.candi <- x[start:end] + diff(x[start:(end + 1)]) / 2
-                rec <- matrix(0, ncol = 3, nrow = end - start + 1)
+                left <- start:end
+                right <- left + 1L
+                m.candi <- x[left] + (x[right] - x[left]) / 2
 
-                s1 <- sqrt((xsqr.y.cum[start:end] + m.candi^2 * y.cum[start:end] - 2 * m.candi * x.y.cum[start:end]) / y.cum[start:end])
-                s2 <- sqrt((xsqr.y.cum.rev[start:end + 1] + m.candi^2 * y.cum.rev[start:end + 1] - 2 * m.candi * x.y.cum.rev[start:end + 1]) / y.cum.rev[start:end + 1])
-                rec[, 1] <- s1
-                rec[, 2] <- s2
-                rec[, 3] <- y.cum[start:end] / y.cum.rev[start:end + 1]
+                s1 <- sqrt((xsqr.y.cum[left] + m.candi^2 * y.cum[left] - 2 * m.candi * x.y.cum[left]) / y.cum[left])
+                s2 <- sqrt((xsqr.y.cum.rev[right] + m.candi^2 * y.cum.rev[right] - 2 * m.candi * x.y.cum.rev[right]) / y.cum.rev[right])
 
-                d <- log(rec[, 1] / rec[, 2]) - log(rec[, 3])
+                d <- log(s1 / s2) - log(y.cum[left] / y.cum.rev[right])
                 if (min(d, na.rm = TRUE) * max(d, na.rm = TRUE) < 0) {
                     sel <- c(which(d == max(d[d < 0]))[1], which(d == min(d[d >= 0])))
                     m <- (sum(abs(d[sel]) * m.candi[sel])) / (sum(abs(d[sel])))
@@ -206,8 +250,9 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
             # 15. Left/right standard deviations around chosen split and back-transform if needed
             sel1 <- which(x < m)
             sel2 <- which(x >= m)
-            s1 <- sqrt(sum((x[sel1] - m)^2 * y[sel1] * dx[sel1]) / sum(y[sel1] * dx[sel1]))
-            s2 <- sqrt(sum((x[sel2] - m)^2 * y[sel2] * dx[sel2]) / sum(y[sel2] * dx[sel2]))
+            m.y.dx <- (x - m)^2 * y * dx
+            s1 <- sqrt(sum(m.y.dx[sel1]) / sum(y.dx[sel1]))
+            s2 <- sqrt(sum(m.y.dx[sel2]) / sum(y.dx[sel2]))
 
 
             if (power != 1) {
@@ -221,13 +266,11 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
             d <- c(d1 * s1, d2 * s2) # notice this "density" doesnt integrate to 1. Rather it integrates to (s1+s2)/2
             y <- y.0
 
-            dy.ratio <- d^2 * log(y / d)
-            dy.ratio[is.na(dy.ratio)] <- 0
-            dy.ratio[dy.ratio == -Inf] <- 0
-            dy.ratio[dy.ratio == Inf] <- 0
+            d.sqr <- d^2
+            dy.ratio <- d.sqr * log(y / d)
+            dy.ratio[!is.finite(dy.ratio)] <- 0
 
-
-            scale <- exp(sum(dy.ratio) / sum(d^2))
+            scale <- exp(sum(dy.ratio) / sum(d.sqr))
 
             if (do.plot) {
                 fit.1 <- d * scale
@@ -284,8 +327,7 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
             if (length(pks) != last.num.pks) {
                 last.num.pks <- length(pks)
                 l <- length(x)
-                dx <- c(x[2] - x[1], (x[3:l] - x[1:(l - 2)]) / 2, x[l] - x[l - 1])
-                if (l == 2) dx = rep(diff(x), 2)
+                dx <- quad.width(x)
 
                 # 20. Initialize each component by local left/right moment estimates within [valley,peak,valley]
                 m <- s1 <- s2 <- delta <- pks
@@ -314,23 +356,14 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
                     old.m <- m
 
                     # E step
-                    cuts <- c(-Inf, m, Inf)
-                    for (j in 2:length(cuts)) {                   
-                        sel <- which(x >= cuts[j - 1] & x < cuts[j])
-                        use.s1 <- which(1:length(m) >= (j - 1))
-                        s.to.use <- s2
-                        s.to.use[use.s1] <- s1[use.s1]
-                        for (i in 1:ncol(fit)) {
-                            fit[sel, i] <- dnorm(x[sel], mean = m[i], sd = s.to.use[i]) * s.to.use[i] * delta[i]
-                        }
-                    }
+                    fit <- component.heights(x, m, s1, s2, delta, fit)
                     fit[is.na(fit)] <- 0
-                    sum.fit <- apply(fit, 1, sum)
+                    sum.fit <- rowSums(fit)
 
                     # Elimination step
                     fit <- fit / sum.fit
                     fit2 <- fit * y
-                    perc.explained <- apply(fit2, 2, sum) / sum(y)
+                    perc.explained <- colSums(fit2) / sum(y)
                     max.erase <- max(1, round(length(perc.explained) / 5))
 
                     to.erase <- which(perc.explained <= min(eliminate, perc.explained[order(perc.explained, na.last = FALSE)[max.erase]]))
@@ -343,7 +376,7 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
                         delta <- delta[-to.erase]
                         fit <- fit[, -to.erase]
                         if (is.null(ncol(fit))) fit <- matrix(fit, ncol = 1)
-                        sum.fit <- apply(fit, 1, sum)
+                        sum.fit <- rowSums(fit)
                         fit <- fit / sum.fit
                         old.m <- old.m[-to.erase]
                     }
@@ -366,19 +399,7 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
                     # amount of change
                     this.change <- sum((old.m - m)^2)
                 }
-                cuts <- c(-Inf, m, Inf)
-                fit <- fit * 0
-                for (j in 2:length(cuts)) {
-                    sel <- which(x >= cuts[j - 1] & x < cuts[j])
-                    use.s1 <- which(1:length(m) >= (j - 1))
-                    s.to.use <- s2
-                    s.to.use[use.s1] <- s1[use.s1]
-                    for (i in 1:ncol(fit)) {
-                        if (s.to.use[i] != 0) {
-                            fit[sel, i] <- dnorm(x[sel], mean = m[i], sd = s.to.use[i]) * s.to.use[i] * delta[i]
-                        }
-                    }
-                }
+                fit <- component.heights(x, m, s1, s2, delta, fit * 0, skip.zero = TRUE)
 
                 if (do.plot) {
                     plot(x, y, cex = .1, main = paste("bw=", bw))
@@ -392,7 +413,7 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
                 }
                 # 22. Compute area proxy per component and BIC for model selection across bandwidths
                 area <- delta * (s1 + s2) / 2
-                rss <- sum((y - apply(fit, 1, sum))^2)
+                rss <- sum((y - rowSums(fit))^2)
                 l <- length(x)
                 bic <- l * log(rss / l) + 4 * length(m) * log(l) * BIC.factor
                 results[[bw.n]] <- cbind(m, s1, s2, delta, area)
@@ -618,22 +639,20 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
     all.times <- all.times[2:length(all.times)] - all.times[1:(length(all.times) - 1)]
 
     # 29. Initialize output feature matrix and iterate through each EIC group in input matrix a
-    this.features <- matrix(0, nrow = 1, ncol = 5)
-    colnames(this.features) <- c("mz", "pos", "sd1", "sd2", "area")
-    n = 1
-    start = 1
+    feature.list <- new("list")
     nrowa <- nrow(a)
 
     a.breaks <- c(0, which(a[1:(nrowa - 1), 4] != a[2:nrowa, 4]), nrowa)
-    mz.sd.rec <- NA
+    n.eic <- length(a.breaks) - 1
+    mz.sd.rec <- rep(NA_real_, n.eic + 1)
 
-    for (nnn in 1:(length(a.breaks) - 1)) {
+    for (nnn in 1:n.eic) {
         # 30. Extract one EIC; sort by time; record m/z variability for diagnostics
         this <- a[(a.breaks[nnn] + 1):a.breaks[nnn + 1], ]
         if (is.null(nrow(this))) this <- matrix(this, nrow = 1)
         this <- this[order(this[, 2]), ]
         if (is.null(nrow(this))) this <- matrix(this, nrow = 1)
-        mz.sd.rec <- c(mz.sd.rec, sd(this[, 1]))
+        mz.sd.rec[nnn + 1] <- sd(this[, 1])
 
         # 31. For very short traces, approximate area via interpolation; otherwise do full deconvolution
         this.count.1 <- nrow(this)
@@ -645,7 +664,7 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
                 this.time.weights <- all.times[which(base.curve[, 1] %in% this[2])]
                 xxx <- c(this[1], this[2], NA, NA, this[3] * this.time.weights)
             }
-            this.features <- rbind(this.features, xxx)
+            feature.list[[nnn]] <- xxx
         } else {
             # 32. Build complete time grid for smoother and copy observed intensities to it
             this.span <- range(this[, 2])
@@ -670,21 +689,24 @@ prof.to.features <- function(a, bandwidth = 0.5, min.bw = NA, max.bw = NA, sd.cu
 
             # 34. Append one row per detected component; choose m/z by nearest observed time point to component center
             if (is.null(nrow(xxx))) {
-                this.features <- rbind(this.features, c(median(this[, 1]), xxx))
+                feature.list[[nnn]] <- c(median(this[, 1]), xxx)
             } else {
+                this.mz <- rep(0, nrow(xxx))
                 for (m in 1:nrow(xxx)) {
                     this.d <- abs(this[, 2] - xxx[m, 1])
-                    this.features <- rbind(this.features, c(mean(this[which(this.d == min(this.d)), 1]), xxx[m, ]))
+                    this.mz[m] <- mean(this[which(this.d == min(this.d)), 1])
                 }
+                feature.list[[nnn]] <- t(cbind(this.mz, xxx))
             }
         }
 
         # message(nnn)
     }
-    # 35. Finalize feature table: remove placeholder, order by mz/time, and filter on sd limits
-    this.features <- this.features[-1, ]
+    # 35. Finalize feature table: stack the EICs, order by mz/time, and filter on sd limits
+    this.features <- matrix(unlist(feature.list, use.names = FALSE), ncol = 5, byrow = TRUE)
+    colnames(this.features) <- c("mz", "pos", "sd1", "sd2", "area")
     this.features <- this.features[order(this.features[, 1], this.features[, 2]), ]
-    this.features <- this.features[which(apply(this.features[, 3:4], 1, min) > sd.cut[1] & apply(this.features[, 3:4], 1, max) < sd.cut[2]), ]
+    this.features <- this.features[which(pmin(this.features[, 3], this.features[, 4]) > sd.cut[1] & pmax(this.features[, 3], this.features[, 4]) < sd.cut[2]), ]
     rownames(this.features) <- NULL
 
     # 36. Optional overview plots for QC: m/z SD, RT SD, and peak strength distributions

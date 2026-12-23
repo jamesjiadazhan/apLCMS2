@@ -20,9 +20,9 @@
 #'
 #' @references Bioinformatics. 30(20): 2941-2948. Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 adaptive.bin.2 <- function(x, tol, ridge.smoother.window = 50, baseline.correct) {
     # 1. Pull out mass, time, and intensity vectors
     masses <- x$masses

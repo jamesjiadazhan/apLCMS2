@@ -5,13 +5,12 @@
 #' @param a A matrix of distances.
 #' @param unacceptable A distance larger than which cannot be accepted as pairs.
 #'
-#' @details
 #'
 #' @return A matrix the same dimension as the input matrix, with matched position taking value 1, and all other positions taking value 0.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 find.match <- function(a, unacceptable = 4) {
     # 1. Helper to locate smallest value in matrix
     find.min.pos <- function(d) {

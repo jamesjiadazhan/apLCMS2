@@ -10,9 +10,9 @@
 #'
 #' @return A vector, the updated row for the known feature table.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 peak.characterize <- function(existing.row = NA, ftrs.row, chr.row) {
     # 1. Helper to merge new observations with existing statistics
     merge.new <- function(mean0, sd0, min0, max0, n, x) {

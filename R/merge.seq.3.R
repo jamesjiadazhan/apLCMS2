@@ -8,30 +8,31 @@
 #'
 #' @references Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 merge.seq.3 <- function(a, mz, inte) {
-    # 1. Determine total number of time points
+    # 1. Find where retention time changes (a is ordered)
     l <- length(a)
-    # 2. Find boundaries where retention time changes
-    breaks <- c(0, which(a[1:(l - 1)] != a[2:l]), l)
-    # 3. Prepare containers for merged intensities and m/z
-    new.int <- new.mz <- rep(0, length(breaks) - 1)
+    ends <- if (l > 1) c(which(a[-l] != a[-1]), l) else l
+    n <- length(ends)
+    starts <- c(1L, ends[-n] + 1L)
 
-    # 4. Iterate over contiguous time segments
-    for (i in 1:(length(breaks) - 1)) {
-        # 5. Slice intensity values for this segment
-        this.int <- inte[(breaks[i] + 1):breaks[i + 1]]
-        # 6. Slice m/z values for this segment
-        this.mz <- mz[(breaks[i] + 1):breaks[i + 1]]
-        # 7. Sum intensities within the segment
-        new.int[i] <- sum(this.int)
-        # 8. Record median m/z of peak with maximum intensity
-        new.mz[i] <- median(this.mz[which(this.int == max(this.int))])
+    # 2. Times seen once keep their own m/z and intensity
+    new.int <- inte[starts]
+    new.mz <- mz[starts]
+
+    # 3. Times seen more than once: sum the intensities, take the (median) m/z of the highest one
+    if (n < l) {
+        for (i in which(ends > starts)) {
+            this.sel <- starts[i]:ends[i]
+            this.int <- inte[this.sel]
+            new.int[i] <- sum(this.int)
+            this.top <- which(this.int == max(this.int))
+            new.mz[i] <- if (length(this.top) == 1) mz[this.sel[this.top]] else median(mz[this.sel[this.top]])
+        }
     }
-    # 9. Unique retention times for output
-    new.a <- unique(a)
-    # 10. Return merged m/z, time, and intensity
+    # 4. Return merged m/z, time, and intensity
+    new.a <- a[ends]
     return(cbind(new.mz, new.a, new.int))
 }

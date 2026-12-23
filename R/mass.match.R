@@ -8,9 +8,9 @@
 #'
 #' @return A vector of indicators (0 or 1) indicating whether each m/z value matches to known metabolites.
 #'
-#' @author Tianwei Yu <tyu8@emory.edu>
+#' @author Tianwei Yu
 #'
-#' @keywords models
+#' @keywords internal
 mass.match <- function(x, known.mz, match.tol.ppm = 5) {
     # 1. Prepare logical vector recording if each m/z has a match
     mass.matched.pos <- rep(0, length(x))
