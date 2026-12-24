@@ -4,6 +4,20 @@ apLCMS2 is an R package that turns raw LC-MS metabolomics files into one feature
 
 It is a cleaned-up and faster version of **apLCMS** by Tianwei Yu, with the same results and fewer dependencies. The tables can be passed on to [xMSanalyzer2](https://github.com/jamesjiadazhan/xMSanalyzer2), a separate package for quality control, merging and batch correction.
 
+## Why use apLCMS2
+
+**The code was simplified and reorganized for easier maintenance and better performance.** The method and the results are those of the original.
+
+| | apLCMS 6.6.9 | apLCMS2 |
+|---|---|---|
+| **Results** | reference | identical to the last digit (102 files, same random numbers) |
+| **Speed**, 102 files, 8 at a time | 1 h 43 min | **36 min (2.9x faster)** |
+| **Code** | the same steps repeated in several functions | simplified; shared steps are in one place, with comments |
+| **Required packages**, besides those that come with R | 12 | 1 (`mzR`) |
+| **Current R versions** | most workflows stop with an error in R 4.3 | works (tested with R 4.3.2) |
+
+Existing scripts keep working: the functions and arguments are the same. Details are in [Performance](#performance-compared-with-the-original-aplcms) and [What changed](#what-changed-from-the-original).
+
 ## How it works
 
 `cdf.to.ftr()` runs the whole workflow:
