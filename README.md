@@ -167,6 +167,7 @@ Notes:
 - `mzR` is the only required package. The original also loaded `MASS`, `rgl`, `doParallel`, `foreach`, `iterators`, `snow`, `gbm`, `e1071`, `randomForest`, `ROCR`, `ROCS` and `Rcpp`.
 - `cdf.to.ftr()` and `semi.sup()` stopped with an error under R 4.2 and later. This was fixed.
 - `semi.sup.learn()` could not run, because of a misspelled package name and an argument that did not exist. This was fixed.
+- `mzR` sometimes fails to read a valid file and succeeds the next time. A file is now tried three times before an error is reported.
 - The number of finished files is shown during long steps, without the `pbapply` package.
 
 ## Known behavior kept from the original

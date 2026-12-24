@@ -4,7 +4,9 @@
 #'
 #' @param filename The CDF file name.
 #'
-#' @details The function uses functionality provided by the mzR package from Bioconductor.
+#' @details The function uses functionality provided by the mzR package from Bioconductor. mzR sometimes
+#' fails to read a valid file and succeeds the next time, so a file is tried three times before the
+#' function stops with the error of mzR.
 #'
 #' @return A list is returned.
 #'   \item{masses}{ The vector of m/z values. }
@@ -18,6 +20,22 @@
 #'
 #' @export load.lcms
 load.lcms <- function(filename) {
+    for (try.number in 1:3) {
+        result <- tryCatch(read_lcms_file(filename), error = identity)
+        if (!inherits(result, "error")) return(result)
+        # A missing file will not appear by trying again
+        if (!file.exists(filename)) break
+        if (try.number < 3) message("Reading ", basename(filename), " failed, trying again: ", conditionMessage(result))
+    }
+    stop(result)
+}
+
+#' Read a raw file once
+#'
+#' @param filename the raw file.
+#' @return See \code{\link{load.lcms}}.
+#' @keywords internal
+read_lcms_file <- function(filename) {
     # 2. Split filename to check file extension
     splitname <- strsplit(filename, "\\.")[[1]]
     # 3. If file is a CDF file

@@ -20,7 +20,9 @@ A list is returned.
 This is an internal function. It loads LC/MS data into memory.
 }
 \details{
-The function uses functionality provided by the mzR package from Bioconductor.
+The function uses functionality provided by the mzR package from Bioconductor. mzR sometimes
+fails to read a valid file and succeeds the next time, so a file is tried three times before the
+function stops with the error of mzR.
 }
 \references{
 Bioinformatics. 25(15):1930-36. BMC Bioinformatics. 11:559.
