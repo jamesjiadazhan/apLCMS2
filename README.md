@@ -119,32 +119,23 @@ All code is in `R/`, one file per function, with the same name as the function.
 | Plots | `EIC.plot.R`, `EIC.plot.learn.R`, `plot.cdf.2d.R`, `plot.txt.2d.R`, `present.cdf.3d.R` |
 | Shared by the workflows | `utils_workflow.R`, `utils_parallel.R` |
 
-## Reproducing tables from older apLCMS versions
+## Same results as the original apLCMS
 
-The settings in the file name of an older table (`min.run`, `min.pres`, `min.exp` and the tolerances) may not be enough to reproduce it, because the settings of the weak peak recovery (step 6) are not part of the name. They were tested on two 2022 tables made with apLCMS 6.3.3 from the same 279 mzXML files:
+The whole workflow, `cdf.to.ftr()`, was run with apLCMS 6.6.9 and with apLCMS2 on the same raw files, with the same settings and the same random numbers:
 
-| Argument | Used when left out | Reproduces the 2022 tables |
+| | 6 files | 102 files |
 |---|---:|---:|
-| `recover.chr.range` | half of `align.chr.tol` (here 5 s) | **45** |
-| `recover.mz.range` | 1.5 times `align.mz.tol` (here 7.5e-6) | **1e-5** |
-| `recover.min.count` | 3 | **1** |
+| Features, apLCMS | 53,913 | 68,602 |
+| Features, apLCMS2 | 53,913 | 68,602 |
+| **Feature table** (m/z, retention time and all intensities) | **identical** | **identical** |
+| Table before the recovery of weak peaks | identical | identical |
+| Retention times of every peak in every file | identical | identical |
+| Peaks of every file, before and after time correction | identical | identical |
+| Tolerances | identical | identical |
 
-With these three values, and the other settings as in the example above:
+"Identical" means equal to the last digit, not rounded.
 
-| Comparison with 2022 | `min.run` 3, `min.pres` 0.8 | `min.run` 4, `min.pres` 0.5 |
-|---|---:|---:|
-| Features, 2022 table | 62,462 | 74,265 |
-| Features, apLCMS2 | 66,500 | 79,096 |
-| 2022 features found again within 1 ppm and 1 second | 96.2% | 96.2% |
-| 2022 features found again within 5 ppm and 10 seconds | 99.4% | 99.4% |
-| **Values that are the same to six digits** | **99.1%** | **99.1%** |
-| Correlation of the intensities (log scale) | 0.998 | 0.998 |
-
-The last two rows are for the features found within 1 ppm and 1 second, in 277 files. Two files were left out because their raw files appear to differ from those used in 2022.
-
-The three values were estimated from the first table, not taken from a record of the 2022 run. The second table was not used to find them.
-
-When you change only `recover.min.count` or `baseline.correct.noise.percentile`, use a new folder: these two are not part of the names of the saved intermediate files, so old results would be used again.
+To repeat an analysis, use the same settings for every step. The names of the saved files contain only some of them: when you change only `recover.min.count` or `baseline.correct.noise.percentile`, use a new folder, otherwise old results are used again.
 
 ## Performance compared with the original apLCMS
 
@@ -153,6 +144,7 @@ Same computer (Apple silicon Mac, R 4.3.2), same settings, and real mzXML files 
 | Workflow | Files | Files at a time | apLCMS 6.6.9 | apLCMS2 |
 |---|---:|---:|---:|---:|
 | `cdf.to.ftr()`: whole workflow | 6 | 6 | 463 s | **183 s (2.5x faster)** |
+| `cdf.to.ftr()`: whole workflow | 102 | 8 | 6,176 s (1 h 43 min) | **2,159 s (36 min; 2.9x faster)** |
 | `semi.sup()`: alignment and recovery steps | 3 | 3 | 115 s | **57 s (2.0x faster)** |
 | `two.step.hybrid()`: alignment and recovery steps | 4 | 2 | 1,371 s | **799 s (1.7x faster)** |
 | `target.search()`: 1,200 targets | 2 | 2 | 17 s | **6 s (3.0x faster)** |
@@ -162,7 +154,8 @@ Same computer (Apple silicon Mac, R 4.3.2), same settings, and real mzXML files 
 
 Notes:
 
-- `cdf.to.ftr()` was timed twice for each version (465 and 460 s, 184 and 182 s; the table shows the average), the other workflows once.
+- `cdf.to.ftr()` with 6 files was timed twice for each version (465 and 460 s, 184 and 182 s; the table shows the average), the other workflows once.
+- During part of the original's run with 102 files, one or two other R calculations were running on the same computer (20 cores), so its time may be slightly too long.
 - A complete apLCMS2 run of 279 files, 8 at a time, took 1 hour 56 minutes (`min.run` 4, `min.pres` 0.5). The original was not timed on all 279 files.
 - For `semi.sup()` and `two.step.hybrid()`, the peaks of each file were already saved, so peak detection is not part of those times.
 - The original stops with an error under R 4.3 in most workflows. Only those errors were fixed in it for this comparison.
