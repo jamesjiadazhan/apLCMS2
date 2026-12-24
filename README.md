@@ -10,13 +10,15 @@ It is a cleaned-up and faster version of **apLCMS** by Tianwei Yu, with the same
 
 | | apLCMS 6.6.9 | apLCMS2 |
 |---|---|---|
-| **Results** | reference | identical to the last digit (102 files, same random numbers) |
+| **Results** | reference | identical to the last digit (6 and 102 files, same random numbers) |
 | **Speed**, 102 files, 8 at a time | 1 h 43 min | **36 min (2.9x faster)** |
 | **Code** | the same steps repeated in several functions | simplified; shared steps are in one place, with comments |
 | **Required packages**, besides those that come with R | 12 | 1 (`mzR`) |
 | **Current R versions** | most workflows stop with an error in R 4.3 | works (tested with R 4.3.2) |
 
-Existing scripts keep working: the functions and arguments are the same. Details are in [Performance](#performance-compared-with-the-original-aplcms) and [What changed](#what-changed-from-the-original).
+Existing scripts keep working: the functions and arguments are the same.
+
+Measured on an Apple silicon Mac (20 cores, R 4.3.2) with mzXML files of about 230 MB, one run per version. Only the errors that stopped the original under R 4.3 were fixed in it.
 
 ## How it works
 
@@ -79,6 +81,8 @@ write.table(result$final.ftrs, "/path/to/aplcms_tables/run3_pres0.8.txt", sep = 
 
 If a run is interrupted, start it again with the same settings: finished files are not processed again, and a file that was being saved during the interruption is computed again.
 
+When you change only `recover.min.count` or `baseline.correct.noise.percentile`, use a new folder. These two are not part of the names of the saved files, so old results would be used again.
+
 `cdf.to.ftr()` also writes two files to the folder: `cdf.to.ftr.settings.txt` with the settings, and `cdf.to.ftr.runlog_<date>.txt` with everything that was printed. If the last step fails for some files, `recover.weaker_failures.log` lists them with the errors.
 
 ## Main settings
@@ -132,57 +136,6 @@ All code is in `R/`, one file per function, with the same name as the function.
 | Machine learning | `learn.cdf.R`, `adaptive.bin.2.R`, `rm.ridge.R`, `eic.disect.R`, `eic.pred.R`, `eic.qual.R` |
 | Plots | `EIC.plot.R`, `EIC.plot.learn.R`, `plot.cdf.2d.R`, `plot.txt.2d.R`, `present.cdf.3d.R` |
 | Shared by the workflows | `utils_workflow.R`, `utils_parallel.R` |
-
-## Same results as the original apLCMS
-
-The whole workflow, `cdf.to.ftr()`, was run with apLCMS 6.6.9 and with apLCMS2 on the same raw files, with the same settings and the same random numbers:
-
-| | 6 files | 102 files |
-|---|---:|---:|
-| Features, apLCMS | 53,913 | 68,602 |
-| Features, apLCMS2 | 53,913 | 68,602 |
-| **Feature table** (m/z, retention time and all intensities) | **identical** | **identical** |
-| Table before the recovery of weak peaks | identical | identical |
-| Retention times of every peak in every file | identical | identical |
-| Peaks of every file, before and after time correction | identical | identical |
-| Tolerances | identical | identical |
-
-"Identical" means equal to the last digit, not rounded.
-
-To repeat an analysis, use the same settings for every step. The names of the saved files contain only some of them: when you change only `recover.min.count` or `baseline.correct.noise.percentile`, use a new folder, otherwise old results are used again.
-
-## Performance compared with the original apLCMS
-
-Same computer (Apple silicon Mac, R 4.3.2), same settings, and real mzXML files of about 230 MB each:
-
-| Workflow | Files | Files at a time | apLCMS 6.6.9 | apLCMS2 |
-|---|---:|---:|---:|---:|
-| `cdf.to.ftr()`: whole workflow | 6 | 6 | 463 s | **183 s (2.5x faster)** |
-| `cdf.to.ftr()`: whole workflow | 102 | 8 | 6,176 s (1 h 43 min) | **2,159 s (36 min; 2.9x faster)** |
-| `semi.sup()`: alignment and recovery steps | 3 | 3 | 115 s | **57 s (2.0x faster)** |
-| `two.step.hybrid()`: alignment and recovery steps | 4 | 2 | 1,371 s | **799 s (1.7x faster)** |
-| `target.search()`: 1,200 targets | 2 | 2 | 17 s | **6 s (3.0x faster)** |
-| `learn.cdf()` and peak detection, m/z 150 to 250 | 1 | 1 | 57 s | **34 s (1.7x faster)** |
-
-**Same results.** With the same random numbers, all results of these runs were bit-identical to the original, including every intermediate file of `cdf.to.ftr()`.
-
-Notes:
-
-- `cdf.to.ftr()` with 6 files was timed twice for each version (465 and 460 s, 184 and 182 s; the table shows the average), the other workflows once.
-- During part of the original's run with 102 files, one or two other R calculations were running on the same computer (20 cores), so its time may be slightly too long.
-- A complete apLCMS2 run of 279 files, 8 at a time, took 1 hour 56 minutes (`min.run` 4, `min.pres` 0.5). The original was not timed on all 279 files.
-- For `semi.sup()` and `two.step.hybrid()`, the peaks of each file were already saved, so peak detection is not part of those times.
-- The original stops with an error under R 4.3 in most workflows. Only those errors were fixed in it for this comparison.
-
-## What changed from the original
-
-- Slow loops were replaced by vectorized calculations and sorted searches.
-- A free processor core now takes the next file, instead of every core getting a fixed share of the files.
-- `mzR` is the only required package. The original also loaded `MASS`, `rgl`, `doParallel`, `foreach`, `iterators`, `snow`, `gbm`, `e1071`, `randomForest`, `ROCR`, `ROCS` and `Rcpp`.
-- `cdf.to.ftr()` and `semi.sup()` stopped with an error under R 4.2 and later. This was fixed.
-- `semi.sup.learn()` could not run, because of a misspelled package name and an argument that did not exist. This was fixed.
-- `mzR` sometimes fails to read a valid file and succeeds the next time. A file is now tried three times before an error is reported.
-- The number of finished files is shown during long steps, without the `pbapply` package.
 
 ## Known behavior kept from the original
 
